@@ -719,11 +719,11 @@ class DocumentationTest(unittest.TestCase):
                   "adb-agent-monitor/releases/latest")
         self.assertGreaterEqual(readme.count(latest), 2)
         self.assertIn("docs/assets/badges/version.svg", readme)
-        self.assertIn("v1.0.2", read("docs/assets/badges/version.svg"))
-        self.assertIn("Latest release: v1.0.2", readme)
+        self.assertIn("v1.0.3", read("docs/assets/badges/version.svg"))
+        self.assertIn("Latest release: v1.0.3", readme)
         manifest = read("app/src/main/AndroidManifest.xml")
-        self.assertIn('android:versionCode="102"', manifest)
-        self.assertIn('android:versionName="1.0.2"', manifest)
+        self.assertIn('android:versionCode="103"', manifest)
+        self.assertIn('android:versionName="1.0.3"', manifest)
         base, _ = check_strings.load(
             ROOT / "app/src/main/res/values/strings.xml")
         problems = []
@@ -901,18 +901,25 @@ class DocumentationTest(unittest.TestCase):
     def test_changelog_unreleased_and_finalized_versions(self):
         changelog = read("CHANGELOG.md")
         self.assertIn("## Unreleased", changelog)
+        self.assertIn("## 1.0.3\n", changelog)
         self.assertIn("## 1.0.2\n", changelog)
         self.assertIn("## 1.0.1\n", changelog)
         self.assertIn("## 1.0.0\n", changelog)
         self.assertNotIn("(pending, not yet released)", changelog)
         # Newest finalized entry first, history never rewritten:
-        # 1.0.2, then 1.0.1, then the intact 1.0.0 entry.
+        # 1.0.3, then 1.0.2, then 1.0.1, then the intact 1.0.0.
         self.assertLess(changelog.index("## Unreleased"),
+                        changelog.index("## 1.0.3"))
+        self.assertLess(changelog.index("## 1.0.3"),
                         changelog.index("## 1.0.2"))
         self.assertLess(changelog.index("## 1.0.2"),
                         changelog.index("## 1.0.1"))
         self.assertLess(changelog.index("## 1.0.1"),
                         changelog.index("## 1.0.0"))
+        newest = changelog.split("## 1.0.3", 1)[1] \
+            .split("## 1.0.2", 1)[0]
+        self.assertIn("### Fixed", newest)
+        self.assertIn("isDestroyed()", newest)
         entry = changelog.split("## 1.0.2", 1)[1] \
             .split("## 1.0.1", 1)[0]
         self.assertIn("### Added", entry)

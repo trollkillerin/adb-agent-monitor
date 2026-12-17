@@ -633,6 +633,11 @@ public class SettingsActivity extends Activity {
                 final boolean okGranted=granted;
                 final boolean okSaved=saved;
                 runOnUiThread(() -> {
+                    // Destroyed while the probe waited: the grant
+                    // result was already persisted (or the shell
+                    // closed) above; do not touch the dead switch
+                    // or toast from a destroyed activity.
+                    if (isDestroyed()) return;
                     b.setEnabled(true);
                     if (okSaved) return;
                     rootSwitchGuard=true;

@@ -117,6 +117,13 @@ public class MainActivity extends Activity {
             }
             final boolean ok = granted;
             runOnUiThread(() -> {
+                // The activity may have been destroyed while the
+                // probe waited on the root manager: onDestroy
+                // already closed the shell, so a late callback
+                // must not reopen it or start polls/watcher for a
+                // dead instance. The preference was already
+                // persisted back to off above when not granted.
+                if (isDestroyed()) return;
                 rootVerifying = false;
                 rootVerified = ok;
                 if (ok) {

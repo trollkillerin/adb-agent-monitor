@@ -11,6 +11,18 @@ Material Symbols "settings" gear under the Apache License 2.0
 
 ## Unreleased
 
+## 1.0.3
+
+### Fixed
+
+- Root-permission probe callbacks now check `isDestroyed()`
+  before touching the UI: closing the activity while the
+  `id -u` probe waits on the root manager no longer lets the
+  late callback reopen the root shell or start the client poll
+  and `adbd` watcher for a destroyed instance, nor update the
+  Settings switch or toast from a destroyed activity. The
+  persisted setting still reflects the probe result either way.
+
 ## 1.0.2
 
 ### Added
