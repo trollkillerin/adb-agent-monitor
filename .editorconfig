@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 trollkillerin
+# SPDX-License-Identifier: GPL-3.0-only
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{py,sh,yml,yaml,xml,svg,md,env}]
+indent_style = space
+indent_size = 4
+
+[*.{yml,yaml}]
+indent_size = 2
+
+[*.java]
+indent_style = space
+indent_size = 4
+
+[*.md]
+# Markdown hard line breaks are meaningful; do not trim them away.
+trim_trailing_whitespace = false

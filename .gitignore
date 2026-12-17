@@ -1,0 +1,127 @@
+# SPDX-FileCopyrightText: 2026 trollkillerin
+# SPDX-License-Identifier: GPL-3.0-only
+
+# Build output
+build/
+*.apk
+*.aab
+*.idsig
+*.dex
+*.class
+*.jar
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.spdx.json
+RELEASE-NOTES.md
+
+# Signing material and private keys - never commit
+*.keystore
+*.keystore.b64
+*.jks
+*.p12
+*.pfx
+*.pem
+*.key
+*.p8
+*.ppk
+*.der
+*.crt
+*.cer
+*.p7b
+*.keytab
+keystore-password.txt
+*password*.txt
+key.properties
+signing.properties
+local.properties
+credentials
+credentials.json
+id_rsa*
+id_ed25519*
+id_ecdsa*
+id_dsa*
+
+# Pairing token and local configuration (contain real addresses).
+# Example templates stay tracked.
+token
+.adb-agent-monitor/
+config.env
+*.local.env
+.env
+.env.*
+.envrc
+*.env
+!.env.example
+!config.example.env
+!client/config.example.env
+
+# Runtime state, spools and logs
+spool/
+*.log
+events.jsonl
+.daemon.pid
+.connected
+.blocked
+
+# Personal data / captures. Legitimate project assets under
+# docs/assets/ and the app resources stay tracked.
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.bmp
+*.tif
+*.tiff
+*.heic
+*.heif
+*.avif
+*.mp4
+*.mov
+*.webm
+*.mkv
+*.mp3
+*.wav
+*.ogg
+!docs/assets/**/*.png
+!docs/assets/**/*.jpg
+!docs/assets/**/*.jpeg
+!docs/assets/**/*.gif
+!docs/assets/**/*.webp
+!app/src/main/res/**/*.png
+!app/src/main/res/**/*.jpg
+!app/src/main/res/**/*.jpeg
+!app/src/main/res/**/*.gif
+!app/src/main/res/**/*.webp
+
+# Locally installed Android SDK (tools/setup-android-sdk.sh) and
+# downloaded release assets: never commit either.
+android-sdk/
+commandlinetools-*.zip
+release-assets/
+
+# Editors / OS / tool caches
+.idea/
+.vscode/
+*.iml
+.gradle/
+.cxx/
+captures/
+.DS_Store
+Thumbs.db
+desktop.ini
+*~
+*.bak
+*.orig
+*.tmp
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/

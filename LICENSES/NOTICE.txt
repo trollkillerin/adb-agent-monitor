@@ -1,0 +1,17 @@
+SPDX-FileCopyrightText: 2026 trollkillerin
+SPDX-License-Identifier: GPL-3.0-only
+
+ADB Agent Monitor
+Copyright (C) 2026 trollkillerin.
+Licensed under GPL-3.0-only; see the LICENSE file in the source
+repository.
+
+Third-party asset shipped in this APK:
+Material Symbols "settings" icon (res/drawable/ic_settings_qs.xml)
+Copyright Google LLC.
+Licensed under the Apache License, Version 2.0. The full license
+text is included in this APK at assets/licenses/Apache-2.0.txt and
+in the source repository at LICENSES/Apache-2.0.txt. Path data is
+unchanged; only the fill color is set, and the UI applies the
+neutral theme text tint at runtime. See NOTICE.md in the source
+repository for exact provenance of every asset.

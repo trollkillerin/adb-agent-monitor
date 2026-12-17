@@ -1,0 +1,100 @@
+# SPDX-FileCopyrightText: 2026 trollkillerin
+# SPDX-License-Identifier: GPL-3.0-only
+# Every action is pinned to a full commit SHA; Dependabot proposes
+# updates (see .github/dependabot.yml). The runner label is pinned
+# (ubuntu-24.04); GitHub does not let a workflow pin the exact runner
+# image version, and the JDK/Python patch levels float within the
+# pinned major/minor below. The toolchain step prints the exact
+# versions used, and tools/build-common.sh refuses a JDK/Python that
+# does not match the pins. sdkmanager is not the runner image's
+# floating copy: tools/setup-android-sdk.sh downloads the pinned
+# command-line tools archive, verifies its SHA-256, and installs
+# exactly the platform/build-tools versions below into a fresh SDK
+# root.
+name: CI
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify:
+    name: Build and verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history: the hygiene scan checks every reachable past
+          # blob and commit message, not just the current tree
+          # (unreachable checkout objects are ignored).
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install pinned Android SDK (sdkmanager checksum-verified)
+        env:
+          ANDROID_SDK_ROOT: ${{ runner.temp }}/android-sdk
+        run: |
+          ./tools/setup-android-sdk.sh \
+            "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Print exact toolchain versions
+        run: |
+          javac -version
+          python3 --version
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --version
+          ls "$ANDROID_SDK_ROOT/build-tools" "$ANDROID_SDK_ROOT/platforms"
+
+      - name: Repository hygiene scan (tree and history)
+        run: python3 tools/check_repo.py
+
+      - name: Verify 13 language files and documented string count
+        run: python3 tools/check_strings.py
+
+      - name: Run client tests
+        run: |
+          python3 tests/test_identity_client.py
+          python3 tests/test_client.py
+
+      - name: Run tooling and workflow tests
+        run: python3 tests/test_repo_tooling.py
+
+      - name: Build debug APK twice and compare (reproducibility)
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_SDK_ROOT }}
+        run: |
+          ./tools/build-debug.sh
+          test -s build/adb-agent-monitor-debug.apk
+          first="$(sha256sum build/adb-agent-monitor-debug.apk | cut -d' ' -f1)"
+          ./tools/build-debug.sh
+          second="$(sha256sum build/adb-agent-monitor-debug.apk | cut -d' ' -f1)"
+          echo "first build:  $first"
+          echo "second build: $second"
+          if [ "$first" != "$second" ]; then
+            echo "::error::Debug build is not reproducible."
+            exit 1
+          fi

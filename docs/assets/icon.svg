@@ -1,0 +1,7 @@
+<!-- SPDX-FileCopyrightText: 2026 trollkillerin
+     SPDX-License-Identifier: GPL-3.0-only -->
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 108 108" role="img" aria-label="ADB Agent Monitor icon">
+  <rect width="108" height="108" rx="24" fill="#0b0f0c"/>
+  <path d="M35.6 38l16 16-16 16" fill="none" stroke="#00e676" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M56.4 70h16" fill="none" stroke="#ffffff" stroke-width="5.6" stroke-linecap="round"/>
+</svg>

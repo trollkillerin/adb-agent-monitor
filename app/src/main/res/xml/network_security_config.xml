@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-FileCopyrightText: 2026 trollkillerin
+     SPDX-License-Identifier: GPL-3.0-only -->
+<!-- The app makes no outbound network requests. Cleartext is forbidden;
+     the local event server is a listening socket bound to loopback and
+     the private VPN (CGNAT) address, which this config does not govern. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false"/>
+</network-security-config>

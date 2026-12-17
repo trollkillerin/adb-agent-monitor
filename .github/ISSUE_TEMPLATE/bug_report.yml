@@ -1,0 +1,73 @@
+# SPDX-FileCopyrightText: 2026 trollkillerin
+# SPDX-License-Identifier: GPL-3.0-only
+name: Bug report
+description: Report a reproducible problem with ADB Agent Monitor.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please do not include your pairing token, real IP addresses, signing material, or logs and screenshots containing personal data.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What happened, and what did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Minimal steps, including whether the command went through the wrapper.
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Version name and version code, if known.
+    validations:
+      required: true
+  - type: input
+    id: android
+    attributes:
+      label: Android version and device
+      description: Android version, device model, and whether root features were enabled.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected area
+      options:
+        - Command history / output
+        - Presence / connection state
+        - Client listing
+        - Disconnect / reconnection block
+        - Root process watcher
+        - Agent identity
+        - Client wrapper / sender
+        - Build
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Sanitized evidence
+      description: Redacted output or screenshots only. Remove tokens, real addresses, and personal data.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I removed tokens, real IP addresses, and personal data from this report.
+          required: true
+        - label: This is not a security vulnerability report. Security issues should be reported privately as described in SECURITY.md.
+          required: true

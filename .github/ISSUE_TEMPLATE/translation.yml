@@ -1,0 +1,44 @@
+# SPDX-FileCopyrightText: 2026 trollkillerin
+# SPDX-License-Identifier: GPL-3.0-only
+name: Translation correction
+description: Correct or improve one of the 13 UI languages.
+title: "[Translation]: "
+labels: ["translation"]
+body:
+  - type: input
+    id: language
+    attributes:
+      label: Language
+      description: Language and locale, for example Spanish (es) or Simplified Chinese (zh-rCN).
+    validations:
+      required: true
+  - type: textarea
+    id: corrections
+    attributes:
+      label: Corrections
+      description: String key, current text, and corrected text for each change. Keep placeholders such as %1$s unchanged.
+      placeholder: |
+        key_name:
+          current:
+          corrected:
+    validations:
+      required: true
+  - type: dropdown
+    id: review
+    attributes:
+      label: Review level
+      options:
+        - Native speaker
+        - Fluent speaker
+        - Machine-assisted, needs native review
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: Placeholders and string keys are unchanged.
+          required: true
+        - label: Recorded commands and outputs are not being translated.
+          required: true

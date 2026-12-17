@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: 2026 trollkillerin
+# SPDX-License-Identifier: GPL-3.0-only
+# Actions are pinned to full commit SHAs in the workflows; Dependabot
+# proposes the updates so the pins do not go stale.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    # Wait a few days after a release before proposing the pin bump,
+    # so a compromised or yanked action release is not adopted the
+    # same day. Security updates are not delayed by the cooldown.
+    cooldown:
+      default-days: 5
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"
+      include: "scope"
