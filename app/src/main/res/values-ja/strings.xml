@@ -112,6 +112,7 @@
     <string name="root_access_hint">デフォルトではオフです。rootはADBクライアントの一覧表示、保存されたADBキーの読み取りまたは編集、クライアントの切断（adbdの再起動を含む）、adbd子孫プロセスの終了にのみ使用されます。オンにするまでrootで実行されるものはありません。それまではsuバイナリの有無だけを確認します。</string>
     <string name="root_available">このデバイスで su バイナリが見つかりました。</string>
     <string name="root_not_detected">通常の場所にsuバイナリが見つかりませんでした。root機能は動作しません。</string>
+    <string name="root_not_granted">このアプリに root 権限が許可されませんでした。root 機能はオフのままです。</string>
     <string name="root_required">先に設定でルート機能を有効にしてください</string>
     <string name="show_token">トークンを表示</string>
     <string name="hide_token">トークンを隠す</string>

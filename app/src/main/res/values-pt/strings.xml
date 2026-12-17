@@ -112,6 +112,7 @@
     <string name="root_access_hint">Desativado por padrão. O root é usado apenas para listar clientes ADB, ler ou editar as chaves ADB salvas, desconectar clientes (incluindo reiniciar o adbd) e matar processos descendentes do adbd. Nada é executado como root até você ativar; antes disso, apenas a presença de um binário su é verificada.</string>
     <string name="root_available">Um binário su foi encontrado neste dispositivo.</string>
     <string name="root_not_detected">Nenhum binário su foi encontrado nos locais habituais; os recursos root não funcionarão.</string>
+    <string name="root_not_granted">A permissão root não foi concedida a este app; os recursos root continuam desativados.</string>
     <string name="root_required">Ative primeiro os recursos root nas Configurações</string>
     <string name="show_token">Mostrar token</string>
     <string name="hide_token">Ocultar token</string>

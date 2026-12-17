@@ -112,6 +112,7 @@
     <string name="root_access_hint">默认关闭。Root 仅用于列出 ADB 客户端、读取或编辑保存的 ADB 密钥、断开客户端（包括重启 adbd）以及终止 adbd 后代进程。在您开启之前，不会有任何内容以 root 身份运行；在此之前仅检查是否存在 su 二进制文件。</string>
     <string name="root_available">在此设备上找到了 su 二进制文件。</string>
     <string name="root_not_detected">在常见位置未找到 su 二进制文件；root 功能将无法工作。</string>
+    <string name="root_not_granted">未向此应用授予 root 权限；root 功能保持关闭。</string>
     <string name="root_required">请先在设置中启用 Root 功能</string>
     <string name="show_token">显示令牌</string>
     <string name="hide_token">隐藏令牌</string>

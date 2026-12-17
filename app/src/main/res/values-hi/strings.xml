@@ -112,6 +112,7 @@
     <string name="root_access_hint">डिफ़ॉल्ट रूप से बंद। Root का उपयोग केवल ADB क्लाइंट सूचीबद्ध करने, सहेजी ADB कुंजियाँ पढ़ने या बदलने, क्लाइंट डिस्कनेक्ट करने (adbd पुनरारंभ सहित) और adbd वंशज प्रक्रियाएँ समाप्त करने के लिए होता है। इसे चालू करने से पहले कुछ भी root के रूप में नहीं चलता; उससे पहले केवल su बाइनरी की उपस्थिति जाँची जाती है।</string>
     <string name="root_available">इस डिवाइस पर su बाइनरी मिली।</string>
     <string name="root_not_detected">सामान्य स्थानों में su बाइनरी नहीं मिली; root सुविधाएँ काम नहीं करेंगी।</string>
+    <string name="root_not_granted">इस ऐप को रूट अनुमति नहीं दी गई; रूट सुविधाएँ बंद रहेंगी।</string>
     <string name="root_required">पहले सेटिंग्स में रूट सुविधाएँ चालू करें</string>
     <string name="show_token">टोकन दिखाएँ</string>
     <string name="hide_token">टोकन छिपाएँ</string>

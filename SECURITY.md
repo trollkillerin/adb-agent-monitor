@@ -94,7 +94,16 @@ documented plainly.
   shell banner preceded the marker -- or root was turned off
   meanwhile, the fallback is `destroyForcibly()` on the direct
   `su` process only, and descendants it already spawned may
-  survive.
+  survive. Socket destruction prefers the bundled native helper
+  (`lib/<abi>/libsockdestroy.so`, this project's own C code,
+  libc/bionic only, executed directly as root so no ART VM is
+  started through `app_process`); if that binary is missing or
+  cannot be executed, the equivalent Java helper runs through
+  `app_process` instead. Either way success is only reported
+  after `ss` verifies the socket pair disappeared, so a helper
+  failure is never a false success. Process-tree collection
+  reads `/proc/<pid>/stat` with one POSIX awk invocation per
+  round and does not depend on `pgrep`.
 
 ## Reporting a vulnerability
 

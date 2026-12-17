@@ -112,6 +112,7 @@
     <string name="root_access_hint">Désactivé par défaut. Root sert uniquement à lister les clients ADB, lire ou modifier les clés ADB enregistrées, déconnecter des clients (y compris redémarrer adbd) et tuer les processus descendants d\'adbd. Rien ne s\'exécute en root avant l\'activation ; avant cela, seule la présence d\'un binaire su est vérifiée.</string>
     <string name="root_available">Un binaire su a été trouvé sur cet appareil.</string>
     <string name="root_not_detected">Aucun binaire su trouvé aux emplacements habituels ; les fonctions root ne fonctionneront pas.</string>
+    <string name="root_not_granted">L\'autorisation root n\'a pas été accordée à cette application ; les fonctions root restent désactivées.</string>
     <string name="root_required">Activez d’abord les fonctions root dans les paramètres</string>
     <string name="show_token">Afficher le jeton</string>
     <string name="hide_token">Masquer le jeton</string>

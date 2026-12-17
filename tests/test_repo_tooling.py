@@ -413,6 +413,26 @@ class NormalizeZipTest(unittest.TestCase):
                                      info.date_time)
 
 
+    def test_add_exec_entry_mode_is_0755(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            source = tmp / "in.zip"
+            self.make_zip(source, (2026, 12, 17, 12, 0, 0), ["a.txt"])
+            helper = tmp / "libsockdestroy.so"
+            helper.write_bytes(b"\x7fELF fake helper\n")
+            target = tmp / "out.zip"
+            normalize_zip.normalize(
+                source, target, epoch=1700000000,
+                additions=[("lib/arm64-v8a/libsockdestroy.so",
+                            helper, 0o755)])
+            with zipfile.ZipFile(target) as archive:
+                modes = {info.filename: info.external_attr >> 16
+                         for info in archive.infolist()}
+            self.assertEqual(
+                0o755, modes["lib/arm64-v8a/libsockdestroy.so"])
+            self.assertEqual(0o644, modes["a.txt"])
+
+
 class ReleaseTagTest(unittest.TestCase):
     def manifest(self, tmp, version="1.2.3"):
         path = Path(tmp) / "AndroidManifest.xml"
@@ -521,6 +541,8 @@ class ReleaseNotesAndSbomTest(unittest.TestCase):
             common)
         self.assertIn(
             f'PLATFORM_VERSION="{generate_sbom.PLATFORM_VERSION}"', common)
+        self.assertIn(
+            f'NDK_VERSION="{generate_sbom.NDK_VERSION}"', common)
         for workflow in (".github/workflows/ci.yml",
                          ".github/workflows/release.yml"):
             text = read(workflow)
@@ -529,6 +551,7 @@ class ReleaseNotesAndSbomTest(unittest.TestCase):
             self.assertIn(
                 f"platforms;android-{generate_sbom.PLATFORM_VERSION}",
                 text)
+            self.assertIn(f"ndk;{generate_sbom.NDK_VERSION}", text)
 
     def test_sbom_packages_licenses_and_relationships(self):
         digest = "c" * 64
@@ -554,6 +577,7 @@ class ReleaseNotesAndSbomTest(unittest.TestCase):
         self.assertEqual("Copyright Google LLC", gear["copyrightText"])
         self.assertEqual("Organization: Google LLC", gear["supplier"])
         for tool_id in ("SPDXRef-Package-BuildTools",
+                        "SPDXRef-Package-NDK",
                         "SPDXRef-Package-JDK",
                         "SPDXRef-Package-Python"):
             self.assertIn(tool_id, packages)
@@ -695,11 +719,11 @@ class DocumentationTest(unittest.TestCase):
                   "adb-agent-monitor/releases/latest")
         self.assertGreaterEqual(readme.count(latest), 2)
         self.assertIn("docs/assets/badges/version.svg", readme)
-        self.assertIn("v1.0.1", read("docs/assets/badges/version.svg"))
-        self.assertIn("Latest release: v1.0.1", readme)
+        self.assertIn("v1.0.2", read("docs/assets/badges/version.svg"))
+        self.assertIn("Latest release: v1.0.2", readme)
         manifest = read("app/src/main/AndroidManifest.xml")
-        self.assertIn('android:versionCode="101"', manifest)
-        self.assertIn('android:versionName="1.0.1"', manifest)
+        self.assertIn('android:versionCode="102"', manifest)
+        self.assertIn('android:versionName="1.0.2"', manifest)
         base, _ = check_strings.load(
             ROOT / "app/src/main/res/values/strings.xml")
         problems = []
@@ -822,7 +846,13 @@ class DocumentationTest(unittest.TestCase):
         self.assertNotIn("getDeclaredField", rootshell)
         self.assertIn("ADB_AGENT_MONITOR_PID=", rootshell)
         self.assertIn("kill -STOP", rootshell)
-        self.assertIn("pgrep -P", rootshell)
+        # No pgrep dependency: one POSIX awk invocation per round
+        # over /proc/<pid>/stat, parsed after the last ") ".
+        self.assertNotIn("pgrep -P", rootshell)
+        self.assertNotIn("pgrep -x", main)
+        self.assertIn("/proc/[0-9]*/stat", rootshell)
+        self.assertIn("/proc/[0-9]*/stat", main)
+        self.assertIn("RootShell.killTreeScript(pid)", main)
         self.assertIn("destroyLockedTree", rootshell)
         # The regression test and its CI step stay wired up.
         self.assertIn("RootShellTimeoutTest",
@@ -871,25 +901,63 @@ class DocumentationTest(unittest.TestCase):
     def test_changelog_unreleased_and_finalized_versions(self):
         changelog = read("CHANGELOG.md")
         self.assertIn("## Unreleased", changelog)
+        self.assertIn("## 1.0.2\n", changelog)
         self.assertIn("## 1.0.1\n", changelog)
         self.assertIn("## 1.0.0\n", changelog)
         self.assertNotIn("(pending, not yet released)", changelog)
         # Newest finalized entry first, history never rewritten:
-        # 1.0.1 sits between Unreleased and the intact 1.0.0 entry.
+        # 1.0.2, then 1.0.1, then the intact 1.0.0 entry.
         self.assertLess(changelog.index("## Unreleased"),
+                        changelog.index("## 1.0.2"))
+        self.assertLess(changelog.index("## 1.0.2"),
                         changelog.index("## 1.0.1"))
         self.assertLess(changelog.index("## 1.0.1"),
                         changelog.index("## 1.0.0"))
-        entry = changelog.split("## 1.0.1", 1)[1] \
-            .split("## 1.0.0", 1)[0]
+        entry = changelog.split("## 1.0.2", 1)[1] \
+            .split("## 1.0.1", 1)[0]
         self.assertIn("### Added", entry)
         self.assertIn("### Fixed", entry)
-        self.assertIn("send.py setup", entry)
-        self.assertIn("RootShell", entry)
+        self.assertIn("libsockdestroy.so", entry)
+        self.assertIn("pgrep", entry)
+        older = changelog.split("## 1.0.1", 1)[1] \
+            .split("## 1.0.0", 1)[0]
+        self.assertIn("send.py setup", older)
+        self.assertIn("RootShell", older)
         first = changelog.split("## 1.0.0", 1)[1]
         self.assertIn("### Added", first)
         self.assertIn("First public release (versionCode 100)", first)
         self.assertNotRegex(changelog, r"(?m)^## 0\.")
+
+    def test_native_sockdestroy_helper_and_fallback(self):
+        manifest = read("app/src/main/AndroidManifest.xml")
+        self.assertIn('android:extractNativeLibs="true"', manifest)
+        c_source = read("app/src/main/cpp/sockdestroy.c")
+        self.assertIn("SPDX-License-Identifier: GPL-3.0-only",
+                      c_source)
+        self.assertIn("SOCK_DESTROY", c_source)
+        common = read("tools/build-common.sh")
+        for abi in ("arm64-v8a", "armeabi-v7a", "x86_64", "x86"):
+            self.assertIn(f"lib/{abi}/libsockdestroy.so", common)
+        self.assertIn("--add-exec", common)
+        self.assertIn("-Wl,--build-id=none", common)
+        self.assertIn("llvm-strip", common)
+        main = read("app/src/main/java/org/adbagentmonitor/"
+                    "MainActivity.java")
+        self.assertIn("nativeLibraryDir", main)
+        self.assertIn("libsockdestroy.so", main)
+        # Java helper remains the fallback path.
+        self.assertIn("app_process", main)
+        self.assertIn("org.adbagentmonitor.SockDestroy", main)
+
+    def test_syncdir_and_socket_timeout_guards(self):
+        store = read("app/src/main/java/org/adbagentmonitor/"
+                     "Store.java")
+        self.assertIn("O_DIRECTORY", store)
+        self.assertIn("Os.fsync", store)
+        self.assertNotIn("new java.io.FileInputStream(dir)", store)
+        service = read("app/src/main/java/org/adbagentmonitor/"
+                       "EventService.java")
+        self.assertEqual(2, service.count("in.available() == 0"))
 
     def test_single_readme_and_no_credits_section(self):
         readmes = [p for p in ROOT.rglob("README*")

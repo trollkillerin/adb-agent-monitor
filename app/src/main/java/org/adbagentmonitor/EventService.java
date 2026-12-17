@@ -453,13 +453,19 @@ public class EventService extends Service {
             ByteArrayOutputStream head = new ByteArrayOutputStream();
             int matched = 0; int b; boolean complete = false;
             // Slowloris bound: the socket timeout is the time left
-            // to the absolute header deadline before every read, so
-            // a peer dripping one byte at a time cannot stretch the
-            // header phase past HEADER_DEADLINE_MS or hold a slot.
+            // to the absolute header deadline before every blocking
+            // read, so a peer dripping one byte at a time cannot
+            // stretch the header phase past HEADER_DEADLINE_MS or
+            // hold a slot. setSoTimeout is only called when the
+            // buffer is empty and the next read can actually block
+            // on the network; bytes already buffered are served
+            // from memory without a setsockopt syscall per byte.
+            // The deadline check itself still runs per byte.
             while (true) {
                 long remaining = headerDeadline - System.currentTimeMillis();
                 if (remaining <= 0) { respond(s, 408, null, false); return; }
-                s.setSoTimeout((int) Math.min(SOCKET_TIMEOUT_MS, remaining));
+                if (in.available() == 0)
+                    s.setSoTimeout((int) Math.min(SOCKET_TIMEOUT_MS, remaining));
                 try { b = in.read(); }
                 catch (SocketTimeoutException slow) {
                     respond(s, 408, null, false); return;
@@ -525,7 +531,11 @@ public class EventService extends Service {
             while (off < len) {
                 long remaining = deadline - System.currentTimeMillis();
                 if (remaining <= 0) { respond(s, 408, null, true); return; }
-                s.setSoTimeout((int) Math.min(SOCKET_TIMEOUT_MS, remaining));
+                // Same rule as the header loop: only arm the socket
+                // timeout when the next read can block on the
+                // network, not for bytes already in the buffer.
+                if (in.available() == 0)
+                    s.setSoTimeout((int) Math.min(SOCKET_TIMEOUT_MS, remaining));
                 int n;
                 try { n = in.read(body, off, (int) len - off); }
                 catch (SocketTimeoutException slow) {

@@ -112,6 +112,7 @@
     <string name="root_access_hint">Apagado por defecto. Root solo se usa para listar clientes ADB, leer o editar las claves ADB guardadas, desconectar clientes (incluido reiniciar adbd) y matar procesos descendientes de adbd. Nada se ejecuta como root hasta activarlo; antes solo se comprueba si existe un binario su.</string>
     <string name="root_available">Se encontró un binario su en este dispositivo.</string>
     <string name="root_not_detected">No se encontró un binario su en las ubicaciones habituales; las funciones root no funcionarán.</string>
+    <string name="root_not_granted">No se concedió el permiso root a esta aplicación; las funciones root siguen desactivadas.</string>
     <string name="root_required">Activa primero las funciones root en Ajustes</string>
     <string name="show_token">Mostrar token</string>
     <string name="hide_token">Ocultar token</string>

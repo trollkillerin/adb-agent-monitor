@@ -183,10 +183,27 @@ public class Store {
             else syncDir(ctx.getFilesDir());
         } catch (Exception ignored) {}
     }
+    // Best-effort directory fsync so a rename into dir survives a
+    // crash. Os.open with O_DIRECTORY is used instead of
+    // FileInputStream(dir): opening a directory as a stream fails
+    // with EISDIR on some kernels/filesystems, which would make
+    // this a silent no-op exactly where durability matters.
     static void syncDir(File dir) {
-        try (java.io.FileInputStream fis = new java.io.FileInputStream(dir)) {
-            fis.getFD().sync();
-        } catch (Exception ignored) {}
+        java.io.FileDescriptor fd = null;
+        try {
+            // OsConstants does not expose O_DIRECTORY; its value
+            // is 0200000 on every ABI this app ships (arm, arm64,
+            // x86, x86_64).
+            fd = android.system.Os.open(dir.getPath(),
+                android.system.OsConstants.O_RDONLY | 0200000, 0);
+            android.system.Os.fsync(fd);
+        } catch (Exception ignored) {
+        } finally {
+            if (fd != null) {
+                try { android.system.Os.close(fd); }
+                catch (Exception ignored) {}
+            }
+        }
     }
     private void cleanupIdentityOrphans() {
         try {

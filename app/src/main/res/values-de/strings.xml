@@ -112,6 +112,7 @@
     <string name="root_access_hint">Standardmäßig aus. Root dient nur zum Auflisten von ADB-Clients, zum Lesen oder Bearbeiten der gespeicherten ADB-Schlüssel, zum Trennen von Clients (einschließlich Neustart von adbd) und zum Beenden von adbd-Nachfahrenprozessen. Vor dem Einschalten läuft nichts als Root; vorher wird nur geprüft, ob eine su-Datei vorhanden ist.</string>
     <string name="root_available">Eine su-Datei wurde auf diesem Gerät gefunden.</string>
     <string name="root_not_detected">Keine su-Datei an den üblichen Orten gefunden; Root-Funktionen funktionieren nicht.</string>
+    <string name="root_not_granted">Root-Berechtigung wurde dieser App nicht gewährt; Root-Funktionen bleiben deaktiviert.</string>
     <string name="root_required">Aktivieren Sie zuerst Root-Funktionen in den Einstellungen</string>
     <string name="show_token">Token anzeigen</string>
     <string name="hide_token">Token ausblenden</string>

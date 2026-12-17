@@ -112,6 +112,7 @@
     <string name="root_access_hint">مغلق افتراضيًا. يُستخدم root فقط لسرد عملاء ADB، وقراءة مفاتيح ADB المحفوظة أو تحريرها، وقطع اتصال العملاء (بما في ذلك إعادة تشغيل adbd)، وإنهاء عمليات adbd المتفرعة. لا يعمل شيء بصلاحيات root حتى تفعّل هذا؛ وقبل ذلك يتم التحقق فقط من وجود ملف su التنفيذي.</string>
     <string name="root_available">تم العثور على ملف su في هذا الجهاز.</string>
     <string name="root_not_detected">لم يتم العثور على ملف su التنفيذي في المواقع المعتادة؛ لن تعمل ميزات root.</string>
+    <string name="root_not_granted">لم يُمنح إذن الجذر لهذا التطبيق؛ تظل ميزات الجذر معطلة.</string>
     <string name="root_required">فعّل ميزات الروت في الإعدادات أولًا</string>
     <string name="show_token">إظهار الرمز</string>
     <string name="hide_token">إخفاء الرمز</string>

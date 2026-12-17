@@ -3,15 +3,18 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Generate a deterministic SPDX 2.3 JSON SBOM for a release APK.
 
-The app has no third-party runtime libraries: it is plain Android
-framework code compiled with aapt2/javac/d8. The one third-party
-component shipped inside the APK is the Material Symbols "settings"
-gear asset (Apache License 2.0, see NOTICE.md), and the SBOM lists it
-explicitly instead of implying the APK is single-license. The SBOM
-also lists the pinned build toolchain (Android build-tools/platform,
-JDK, and Python, which rewrites the zip deterministically) as build
-tools, and states the absence of bundled libraries explicitly instead
-of implying a dependency scan happened.
+The app has no third-party runtime libraries: it is Android
+framework code compiled with aapt2/javac/d8 plus this project's own
+native SOCK_DESTROY helper (app/src/main/cpp/sockdestroy.c, compiled
+with the pinned NDK clang for four ABIs, libc/bionic only). The one
+third-party component shipped inside the APK is the Material Symbols
+"settings" gear asset (Apache License 2.0, see NOTICE.md), and the
+SBOM lists it explicitly instead of implying the APK is
+single-license. The SBOM also lists the pinned build toolchain
+(Android build-tools/platform, NDK, JDK, and Python, which rewrites
+the zip deterministically) as build tools, and states the absence
+of bundled libraries explicitly instead of implying a dependency
+scan happened.
 
 Hashes and file analysis: every package that can be hashed carries
 SHA-256 checksums (the APK, the gear source asset, and the pinned
@@ -55,6 +58,7 @@ from validate_release_tag import manifest_version
 # the workflows. The tooling tests fail if these drift apart.
 BUILD_TOOLS_VERSION = "35.0.0"
 PLATFORM_VERSION = "35"
+NDK_VERSION = "27.2.12479018"
 JDK_VERSION = "17"
 PYTHON_VERSION = "3.12"
 # Keep in sync with tools/setup-android-sdk.sh.
@@ -174,8 +178,10 @@ def build_sbom(apk_name, apk_sha256, version, epoch, files=None,
         "\"settings\" icon Copyright Google LLC",
         "Person: trollkillerin", "NOASSERTION",
         "No third-party runtime libraries are bundled; the APK "
-        "contains only this project's code, Android framework calls, "
-        "and the Material Symbols gear asset listed separately.",
+        "contains only this project's code (including the native "
+        "libsockdestroy.so helper for four ABIs, libc/bionic only), "
+        "Android framework calls, and the Material Symbols gear "
+        "asset listed separately.",
         purpose="APPLICATION")
     apk["fileName"] = apk_name
     apk["checksums"] = [{
@@ -207,6 +213,17 @@ def build_sbom(apk_name, apk_sha256, version, epoch, files=None,
         f"Build tool only (aapt2, d8, zipalign, apksigner), with "
         f"platform android-{PLATFORM_VERSION}. Not shipped inside "
         f"the APK.")
+    ndk = _package(
+        "Android NDK", "SPDXRef-Package-NDK", NDK_VERSION,
+        "Apache-2.0",
+        "Copyright Google LLC and the Android Open Source Project",
+        "Organization: Google LLC",
+        "https://developer.android.com/ndk",
+        "Build tool only (pinned clang compiling "
+        "app/src/main/cpp/sockdestroy.c for arm64-v8a, "
+        "armeabi-v7a, x86_64 and x86 at API 26, stripped, no "
+        "build-id). The compiled helper ships inside the APK; "
+        "the NDK itself does not.")
     cmdline_tools = _package(
         "Android SDK command-line tools",
         "SPDXRef-Package-CmdlineTools", CMDLINE_TOOLS_BUILD,
@@ -250,8 +267,8 @@ def build_sbom(apk_name, apk_sha256, version, epoch, files=None,
             "created": created,
             "creators": ["Tool: tools/generate_sbom.py"],
         },
-        "packages": [apk, gear, build_tools, cmdline_tools, jdk,
-                     python],
+        "packages": [apk, gear, build_tools, ndk, cmdline_tools,
+                     jdk, python],
         "relationships": [
             {
                 "spdxElementId": "SPDXRef-DOCUMENT",
@@ -266,6 +283,11 @@ def build_sbom(apk_name, apk_sha256, version, epoch, files=None,
             },
             {
                 "spdxElementId": "SPDXRef-Package-CmdlineTools",
+                "relationshipType": "BUILD_TOOL_OF",
+                "relatedSpdxElement": "SPDXRef-Package-APK",
+            },
+            {
+                "spdxElementId": "SPDXRef-Package-NDK",
                 "relationshipType": "BUILD_TOOL_OF",
                 "relatedSpdxElement": "SPDXRef-Package-APK",
             },

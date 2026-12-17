@@ -55,7 +55,8 @@ jobs:
           ANDROID_SDK_ROOT: ${{ runner.temp }}/android-sdk
         run: |
           ./tools/setup-android-sdk.sh \
-            "platforms;android-35" "build-tools;35.0.0"
+            "platforms;android-35" "build-tools;35.0.0" \
+            "ndk;27.2.12479018"
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -67,7 +68,7 @@ jobs:
           javac -version
           python3 --version
           "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --version
-          ls "$ANDROID_SDK_ROOT/build-tools" "$ANDROID_SDK_ROOT/platforms"
+          ls "$ANDROID_SDK_ROOT/build-tools" "$ANDROID_SDK_ROOT/platforms" "$ANDROID_SDK_ROOT/ndk"
 
       - name: Repository hygiene scan (tree and history)
         run: python3 tools/check_repo.py

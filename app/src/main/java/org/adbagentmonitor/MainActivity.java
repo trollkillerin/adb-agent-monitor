@@ -83,6 +83,55 @@ public class MainActivity extends Activity {
     private boolean rootEnabled() {
         return getSharedPreferences("cfg", MODE_PRIVATE).getBoolean("root_enabled", false);
     }
+    private volatile boolean rootVerified;
+    private volatile boolean rootVerifying;
+    /** Root features only start after a fresh "id -u" probe in
+     *  this activity instance proves the grant is still there.
+     *  Closing the app destroys the root shell, so reopening it
+     *  re-checks from scratch: if root was revoked in the root
+     *  manager meanwhile, the setting is persisted back to off,
+     *  the shell gate closes, an error is shown and the switch in
+     *  Settings reads off again, instead of staying on while
+     *  every root feature fails. Returning from Settings after
+     *  enabling root there goes through the same probe before
+     *  the polls start. */
+    private void startRootFeaturesIfGranted() {
+        if (!rootEnabled()) { rootVerified = false; return; }
+        if (rootVerified) {
+            RootShell.get().reopen(); startClientsPoll(); startAdbdWatcher();
+            return;
+        }
+        if (rootVerifying) return;
+        rootVerifying = true;
+        RootShell.get().reopen();
+        new Thread(() -> {
+            boolean granted = false;
+            try {
+                granted = "0".equals(
+                    RootShell.get().exec("id -u", 30000).trim());
+            } catch (Exception ignored) {}
+            if (!granted) {
+                getSharedPreferences("cfg", MODE_PRIVATE).edit()
+                    .putBoolean("root_enabled", false).commit();
+                RootShell.get().close();
+            }
+            final boolean ok = granted;
+            runOnUiThread(() -> {
+                rootVerifying = false;
+                rootVerified = ok;
+                if (ok) {
+                    if (rootEnabled()) {
+                        RootShell.get().reopen();
+                        startClientsPoll(); startAdbdWatcher();
+                    }
+                } else {
+                    Toast.makeText(this, getString(R.string.root_not_granted),
+                        Toast.LENGTH_LONG).show();
+                    refreshStatus();
+                }
+            });
+        }).start();
+    }
     /** Visible focus ring for the glass bubbles (keyboard / switch access). */
     private void focusRing(View v, GradientDrawable fg) {
         v.setFocusable(true);
@@ -485,9 +534,9 @@ public class MainActivity extends Activity {
         hiddenClients = java.util.Collections.unmodifiableSet(new java.util.HashSet<>(
             getSharedPreferences("cfg", MODE_PRIVATE)
                 .getStringSet("hidden_clients", new java.util.HashSet<>())));
-        // Explicit RootShell reopen: a previous instance's onDestroy
-        // closed it; root still being on is the legitimate re-enable.
-        if (rootEnabled()) { RootShell.get().reopen(); startClientsPoll(); startAdbdWatcher(); }
+        // A previous instance's onDestroy closed the root shell;
+        // re-prove the grant before root features start again.
+        startRootFeaturesIfGranted();
         if (saved != null) {
             pendingRestoreSearch = saved.getString("search_text", null);
             if (!initialBottomPending && !settingsReturnPending) {
@@ -903,6 +952,32 @@ public class MainActivity extends Activity {
         }
         drainLimited(in);
     }
+    /** Shell snippet destroying one exact socket pair. Prefers
+     *  the native helper packaged as lib/<abi>/libsockdestroy.so
+     *  (extracted because extractNativeLibs=true, executed
+     *  directly as root, no ART VM startup); falls back to the
+     *  Java helper through app_process when the binary is missing
+     *  or cannot be executed (shell exit 126/127). A kernel-level
+     *  result (exit 0/2/3) is not retried: the ss verification
+     *  afterwards decides success either way. Endpoints are
+     *  already parser-validated literals; the native library
+     *  directory is accepted only if it is a plain absolute path
+     *  with no quoting or traversal characters. */
+    private String destroySocketCmd(String[] peer, String[] local) {
+        String args = "'" + peer[0] + "' '" + peer[1] + "' '"
+            + local[0] + "' '" + local[1] + "'";
+        String javaCmd = "CLASSPATH=$APK app_process /system/bin "
+            + "org.adbagentmonitor.SockDestroy " + args;
+        String dir = getApplicationInfo().nativeLibraryDir;
+        if (dir == null || !dir.matches("/[A-Za-z0-9_./-]+")
+                || dir.contains(".."))
+            return javaCmd + " || true";
+        String bin = dir + "/libsockdestroy.so";
+        return "{ if [ -x '" + bin + "' ]; then '" + bin + "' "
+            + args + "; rc=$?; "
+            + "if [ $rc -eq 126 ] || [ $rc -eq 127 ]; then "
+            + javaCmd + "; fi; else " + javaCmd + "; fi; } || true";
+    }
     /** Kill a timed-out one-shot root command and its descendants.
      *  The shell PID comes from the marker the shell printed
      *  itself (see drainCapturingShellPid), never from reflection
@@ -916,9 +991,13 @@ public class MainActivity extends Activity {
         try {
             long pid = shellPid.get();
             if (rootEnabled() && pid > 1 && pid <= Integer.MAX_VALUE) {
+                // Same verified tree kill as the persistent
+                // session (SIGSTOP rounds, starttime rechecks,
+                // awk /proc collection); the old recursive
+                // pgrep kill -9 had none of those safeguards.
                 Runtime.getRuntime().exec(new String[]{"su","-c",
-                    "killtree(){ for c in $(pgrep -P $1); do killtree $c; done; kill -9 $1 2>/dev/null; }; killtree " + pid})
-                    .waitFor(2, java.util.concurrent.TimeUnit.SECONDS);
+                    RootShell.killTreeScript(pid)})
+                    .waitFor(3, java.util.concurrent.TimeUnit.SECONDS);
             }
         } catch (Exception ignored) {}
         pr.destroyForcibly();
@@ -1130,13 +1209,16 @@ public class MainActivity extends Activity {
     /** Stop script: snapshot adbd descendants as pid:starttime, kill
      *  only PIDs whose starttime still matches (no PID-reuse kill),
      *  and verify gone, zombie (state Z, awaiting reap by adbd), or
-     *  reused by a different process. None present = exit 2. */
+     *  reused by a different process. None present = exit 2.
+     *  Descendants are collected by one POSIX awk invocation over
+     *  /proc/<pid>/stat (adbd roots matched by comm, stat parsed
+     *  after the last ") ", starttime field 20 of the remainder),
+     *  with no pgrep dependency. */
     static String stopAdbdScript() {
         return "start_of(){ awk '{sub(/^.*\\) /,\"\"); print $20}' /proc/$1/stat 2>/dev/null; }; "
             + "state_of(){ awk '{sub(/^.*\\) /,\"\"); print $1}' /proc/$1/stat 2>/dev/null; }; "
-            + "collect(){ for c in $(pgrep -P $1); do collect $c; echo \"$c:$(start_of $c)\"; done; }; "
-            + "targets=\"\"; "
-            + "for p in $(pgrep -x adbd); do targets=\"$targets $(collect $p)\"; done; "
+            + "collect(){ set --; for f in /proc/[0-9]*/stat; do [ -f \"$f\" ] && set -- \"$@\" \"$f\"; done; [ $# -gt 0 ] || return 0; awk 'BEGIN{for(i=1;i<ARGC;i++){f=ARGV[i];if((getline line<f)<=0){close(f);continue}close(f);split(f,fp,\"/\");pid=fp[3];if(pid!~/^[0-9]+$/)continue;if(!match(line,/.*\\) /))continue;rest=substr(line,RLENGTH+1);split(rest,rf,\" \");ppid[pid]=rf[2];start[pid]=rf[20];comm[pid]=substr(line,index(line,\"(\")+1,RLENGTH-index(line,\"(\")-2);kids[rf[2]]=kids[rf[2]]\" \"pid}sp=0;for(pid in comm)if(comm[pid]==\"adbd\"){isroot[pid]=1;queued[pid]=1;st[++sp]=pid;sf[sp]=0}count=0;while(sp>0){pid=st[sp];flag=sf[sp];sp--;if(flag){if(!(pid in isroot)){print pid\":\"start[pid];if(++count>=4096)exit}}else{st[++sp]=pid;sf[sp]=1;m=split(kids[pid],ch,\" \");for(j=m;j>=1;j--){c=ch[j];if(c!=\"\"&&!(c in queued)){queued[c]=1;st[++sp]=c;sf[sp]=0}}}}}' \"$@\"; }; "
+            + "targets=\"$(collect)\"; "
             + "[ -n \"$(echo $targets)\" ] || exit 2; "
             + "for t in $targets; do pid=${t%%:*}; st=${t#*:}; "
             + "[ \"$(start_of $pid)\" = \"$st\" ] && kill -9 $pid 2>/dev/null; done; "
@@ -1313,9 +1395,7 @@ public class MainActivity extends Activity {
                 // Parser already validated both endpoints; the raw
                 // peer may be ::ffff:a.b.c.d, which SockDestroy
                 // expands back to the AF_INET6 form ss reported.
-                cmds.append("; CLASSPATH=$APK app_process /system/bin org.adbagentmonitor.SockDestroy '")
-                    .append(peer[0]).append("' '").append(peer[1]).append("' '")
-                    .append(local[0]).append("' '").append(local[1]).append("' || true");
+                cmds.append("; ").append(destroySocketCmd(peer, local));
                 pairs.add(new String[]{s.local, s.peer});
             }
             if (pairs.isEmpty()) {
@@ -1577,7 +1657,7 @@ public class MainActivity extends Activity {
                                   + "mv $t $f && "
                                   + "! grep -Fxq \"$line\" $f && "
                                   + "setprop ctl.restart adbd && "
-                                  + "for i in 1 2 3 4 5; do sleep 1; pgrep -x adbd >/dev/null && exit 0; done; exit 1",
+                                  + "for i in 1 2 3 4 5; do sleep 1; for c in /proc/[0-9]*/comm; do [ \"$(cat $c 2>/dev/null)\" = adbd ] && exit 0; done; done; exit 1",
                                   getString(R.string.client_forgotten), null, null,
                                   getString(R.string.client_forgotten), null);
                         });
@@ -1631,9 +1711,7 @@ public class MainActivity extends Activity {
                         if (!seenPairs.add(s.local + "|" + s.peer)) continue;
                         String[] local = parseEndpoint(s.local);
                         String[] peer = parseEndpoint(s.peer);
-                        cmds.append("; CLASSPATH=$APK app_process /system/bin org.adbagentmonitor.SockDestroy '")
-                            .append(peer[0]).append("' '").append(peer[1]).append("' '")
-                            .append(local[0]).append("' '").append(local[1]).append("' || true");
+                        cmds.append("; ").append(destroySocketCmd(peer, local));
                         pairs.add(new String[]{s.local, s.peer});
                     }
                     if (pairs.isEmpty()) {
@@ -1981,7 +2059,7 @@ public class MainActivity extends Activity {
         // Reactivate the monitor if Android 15 stopped it on timeout.
         try { startForegroundService(new Intent(this, EventService.class).putExtra("user_start", true)); } catch (Exception ignored) {}
         if (statusTimer != null) { refillHandler.removeCallbacks(statusTimer); refillHandler.postDelayed(statusTimer, 5000); }
-        if (rootEnabled()) { RootShell.get().reopen(); startClientsPoll(); startAdbdWatcher(); }
+        startRootFeaturesIfGranted();
         hiddenClients = java.util.Collections.unmodifiableSet(new java.util.HashSet<>(
             getSharedPreferences("cfg", MODE_PRIVATE)
                 .getStringSet("hidden_clients", new java.util.HashSet<>())));

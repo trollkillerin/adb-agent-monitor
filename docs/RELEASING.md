@@ -167,7 +167,7 @@ proposes pin updates weekly after a short cooldown. sdkmanager is
 not the runner image's floating copy: `tools/setup-android-sdk.sh`
 downloads the command-line tools archive pinned by build number,
 verifies its SHA-256 before running anything from it, and installs
-exactly the pinned platform/build-tools into a fresh SDK root.
+exactly the pinned platform/build-tools/NDK into a fresh SDK root.
 
 ## Verifying a downloaded APK
 
@@ -189,7 +189,8 @@ not match.
 
 To rebuild the release APK from its tag and compare SHA-256, check out
 the tag, use the documented pinned toolchain (platform 35,
-build-tools 35.0.0, JDK 17, Python 3.12) and the same release signing
+build-tools 35.0.0, NDK 27.2.12479018, JDK 17, Python 3.12) and the
+same release signing
 key, and run `tools/build-release.sh`. No epoch needs to be set:
 APK timestamps use the fixed epoch `315532800` regardless of the
 tag/commit time or any ambient `SOURCE_DATE_EPOCH`, so the rebuild

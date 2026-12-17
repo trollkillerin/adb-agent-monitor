@@ -112,6 +112,7 @@
     <string name="root_access_hint">По умолчанию выключено. Root используется только для списка клиентов ADB, чтения или изменения сохранённых ключей ADB, отключения клиентов (включая перезапуск adbd) и завершения потомков процессов adbd. Ничего не выполняется от root, пока вы это не включите; до этого проверяется только наличие бинарного файла su.</string>
     <string name="root_available">На этом устройстве найден бинарник su。</string>
     <string name="root_not_detected">Бинарный файл su не найден в обычных местах; функции root не будут работать.</string>
+    <string name="root_not_granted">Разрешение root не было предоставлено этому приложению; функции root останутся отключёнными.</string>
     <string name="root_required">Сначала включите функции root в настройках</string>
     <string name="show_token">Показать токен</string>
     <string name="hide_token">Скрыть токен</string>

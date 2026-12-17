@@ -27,7 +27,8 @@
 #     compression before zipalign and signing.
 #   * TZ=UTC and LC_ALL=C remove locale/timezone variation.
 # With the same pinned toolchain (platform 35, build-tools 35.0.0,
-# JDK 17, Python 3.12) and the same signing key, two builds produce
+# NDK 27.2.12479018, JDK 17, Python 3.12) and the same signing key,
+# two builds produce
 # identical APKs. The JDK major and Python minor are verified below
 # and the build refuses anything else, instead of silently producing
 # a different APK; patch levels float within those pins in CI (the
@@ -51,6 +52,12 @@
 # workflows; the tooling tests fail if these drift apart.
 BUILD_TOOLS_VERSION="35.0.0"
 PLATFORM_VERSION="35"
+# Pinned NDK for the native SOCK_DESTROY helper
+# (app/src/main/cpp/sockdestroy.c). Install with
+# tools/setup-android-sdk.sh "ndk;$NDK_VERSION"; the workflows and
+# tools/generate_sbom.py carry the same literal and the tooling
+# tests fail if they drift apart.
+NDK_VERSION="27.2.12479018"
 JDK_VERSION="17"
 PYTHON_VERSION="3.12"
 MIN_SDK_VERSION="26"
@@ -100,10 +107,45 @@ build_unsigned_apk() {
   SOURCE_DATE_EPOCH="$REPRODUCIBLE_EPOCH"
   export SOURCE_DATE_EPOCH TZ=UTC LC_ALL=C
 
-  rm -rf build/gen build/classes build/dex build/res.zip \
+  rm -rf build/gen build/classes build/dex build/native build/res.zip \
     build/res-normalized.zip build/unsigned.apk build/with-dex.apk \
     build/aligned.apk
-  mkdir -p build/gen build/classes build/dex
+  mkdir -p build/gen build/classes build/dex build/native
+
+  # Native SOCK_DESTROY helper for every ABI, API 26 (minSdk),
+  # packaged as lib/<abi>/libsockdestroy.so and executed directly
+  # (extractNativeLibs=true); SockDestroy.java stays as fallback.
+  # Deterministic flags: no build-id, no .ident, source paths
+  # remapped, stripped. The clang driver names embed the API
+  # level, so an NDK without API 26 sysroots fails loudly here.
+  local ndk_bin="$sdk/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin"
+  [ -x "$ndk_bin/llvm-strip" ] || {
+    echo "Missing pinned NDK $NDK_VERSION under $sdk/ndk;" \
+      "install it with tools/setup-android-sdk.sh \"ndk;$NDK_VERSION\"" >&2
+    return 1
+  }
+  local abi_triple abi triple clang
+  for abi_triple in \
+      "arm64-v8a:aarch64-linux-android" \
+      "armeabi-v7a:armv7a-linux-androideabi" \
+      "x86_64:x86_64-linux-android" \
+      "x86:i686-linux-android"; do
+    abi="${abi_triple%%:*}"
+    triple="${abi_triple#*:}"
+    clang="$ndk_bin/${triple}${MIN_SDK_VERSION}-clang"
+    [ -x "$clang" ] || {
+      echo "Missing NDK clang driver: $clang" >&2
+      return 1
+    }
+    mkdir -p "build/native/$abi"
+    "$clang" -O2 -std=c11 -Wall -Wextra -fPIE -pie \
+      -fno-ident -ffile-prefix-map="$PWD=." \
+      -Wl,--build-id=none \
+      -o "build/native/$abi/libsockdestroy.so" \
+      app/src/main/cpp/sockdestroy.c
+    "$ndk_bin/llvm-strip" --strip-all \
+      "build/native/$abi/libsockdestroy.so"
+  done
 
   "$bt/aapt2" compile --dir app/src/main/res -o build/res.zip
   python3 tools/normalize_zip.py build/res.zip build/res-normalized.zip
@@ -135,7 +177,11 @@ build_unsigned_apk() {
   python3 tools/normalize_zip.py build/unsigned.apk build/with-dex.apk \
     --add classes.dex=build/dex/classes.dex \
     --add assets/licenses/Apache-2.0.txt=LICENSES/Apache-2.0.txt \
-    --add assets/licenses/NOTICE.txt=LICENSES/NOTICE.txt
+    --add assets/licenses/NOTICE.txt=LICENSES/NOTICE.txt \
+    --add-exec lib/arm64-v8a/libsockdestroy.so=build/native/arm64-v8a/libsockdestroy.so \
+    --add-exec lib/armeabi-v7a/libsockdestroy.so=build/native/armeabi-v7a/libsockdestroy.so \
+    --add-exec lib/x86_64/libsockdestroy.so=build/native/x86_64/libsockdestroy.so \
+    --add-exec lib/x86/libsockdestroy.so=build/native/x86/libsockdestroy.so
   "$bt/zipalign" -f 4 build/with-dex.apk build/aligned.apk
 
   # Expose the tool paths to the signing step in the caller.

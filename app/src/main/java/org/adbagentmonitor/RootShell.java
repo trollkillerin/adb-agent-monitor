@@ -255,13 +255,24 @@ public class RootShell {
      *  every collected PID is SIGKILLed and verified gone, zombies
      *  counting as gone. Each PID is recorded with its /proc start
      *  time and rechecked before every signal, so a PID reused in
-     *  the meantime is never signalled. The tree root must still
+     *  the meantime is never signalled. Descendants are collected
+     *  by one POSIX awk invocation per round reading
+     *  /proc/<pid>/stat files passed by the shell glob; vanished files are skipped, stat is parsed
+     *  after the last ") " so a comm containing spaces or
+     *  parentheses cannot shift the fields, and starttime is
+     *  field 20 of the remainder (field 22 of the full stat).
+     *  No process-listing tool dependency: trimmed Toybox/BusyBox
+     *  builds do not always provide one with parent filtering.
+     *  The tree root must still
      *  have a shell comm, or the script refuses (exit 2) rather
      *  than kill an unrelated tree. Bounded: at most 4096 PIDs,
      *  50 collect rounds and about 2 s of verification. A process
      *  in uninterruptible sleep can outlast the verification; the
      *  script then exits 1 and the caller still destroys su. */
-    private static String killTreeScript(long shellPid) {
+    // Package-private: MainActivity reuses this exact script for
+    // a timed-out one-shot root command instead of keeping a
+    // second, weaker recursive kill.
+    static String killTreeScript(long shellPid) {
         return "root=" + shellPid + "; "
             + "comm=$(cat /proc/$root/comm 2>/dev/null); "
             + "case \"$comm\" in sh|mksh|bash|ash|dash|su) ;; "
@@ -272,17 +283,15 @@ public class RootShell {
             + "set -- $r; printf '%s' \"${20}\"; }; "
             + "state_of(){ r=$(stat_rest $1) || return 1; "
             + "set -- $r; printf '%s' \"$1\"; }; "
-            + "collect(){ for c in $(pgrep -P $1 2>/dev/null); "
-            + "do collect $c; done; printf '%s\\n' $1; }; "
+            + "collect(){ set --; for f in /proc/[0-9]*/stat; do [ -f \"$f\" ] && set -- \"$@\" \"$f\"; done; out=\"\"; if [ $# -gt 0 ]; then out=$(awk -v root=\"$root\" 'BEGIN{for(i=1;i<ARGC;i++){f=ARGV[i];if((getline line<f)<=0){close(f);continue}close(f);split(f,fp,\"/\");pid=fp[3];if(pid!~/^[0-9]+$/)continue;if(!match(line,/.*\\) /))continue;rest=substr(line,RLENGTH+1);split(rest,rf,\" \");ppid[pid]=rf[2];start[pid]=rf[20];comm[pid]=substr(line,index(line,\"(\")+1,RLENGTH-index(line,\"(\")-2);kids[rf[2]]=kids[rf[2]]\" \"pid}queued[root]=1;st[1]=root;sf[1]=0;sp=1;count=0;while(sp>0){pid=st[sp];flag=sf[sp];sp--;if(flag){if(!(pid in isroot)){print pid\":\"start[pid];if(++count>=4096)exit}}else{st[++sp]=pid;sf[sp]=1;m=split(kids[pid],ch,\" \");for(j=m;j>=1;j--){c=ch[j];if(c!=\"\"&&!(c in queued)){queued[c]=1;st[++sp]=c;sf[sp]=0}}}}}' \"$@\"); fi; if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; else st=$(start_of $root) && printf '%s:%s\\n' \"$root\" \"$st\"; fi; }; "
             + "seen=' '; count=0; round=0; "
             + "while [ $round -lt 50 ]; do "
             + "round=$((round+1)); added=0; "
-            + "for pid in $(collect $root); do "
+            + "for e in $(collect); do pid=${e%%:*}; st=${e#*:}; "
             + "case \"$seen\" in *\" $pid:\"*) continue;; esac; "
-            + "st=$(start_of $pid) || continue; "
+            + "if [ \"$(start_of $pid)\" = \"$st\" ]; then "
             + "seen=\"$seen$pid:$st \"; count=$((count+1)); added=1; "
-            + "if [ \"$(start_of $pid)\" = \"$st\" ]; "
-            + "then kill -STOP $pid 2>/dev/null; fi; "
+            + "kill -STOP $pid 2>/dev/null; fi; "
             + "if [ $count -ge 4096 ]; then break; fi; "
             + "done; "
             + "if [ $added -eq 0 ] || [ $count -ge 4096 ]; "
@@ -355,6 +364,15 @@ public class RootShell {
     }
 
     public String exec(String cmd) throws Exception {
+        return exec(cmd, TIMEOUT_MS);
+    }
+
+    /** Exec with a caller-chosen deadline. The root-permission
+     *  probe in Settings uses a longer one so the owner has time
+     *  to answer the root manager's grant prompt; every other
+     *  caller keeps the default TIMEOUT_MS bound. */
+    public String exec(String cmd, long timeoutMs) throws Exception {
+        if (timeoutMs <= 0) throw new IllegalArgumentException("timeoutMs");
         final long gen;
         synchronized (stateLock) {
             if (closed) throw new IOException("RootShell closed");
@@ -368,7 +386,7 @@ public class RootShell {
             // here instead of starting a fresh su, even if a later
             // reopen() already made the shell usable for new calls.
             checkOpen(gen);
-            return execLocked(cmd, gen);
+            return execLocked(cmd, gen, timeoutMs);
         } finally {
             execLock.unlock();
         }
@@ -432,12 +450,13 @@ public class RootShell {
         }
     }
 
-    private String execLocked(String cmd, long gen) throws Exception {
+    private String execLocked(String cmd, long gen, long timeoutMs)
+            throws Exception {
         // One deadline for the PID handshake (first command on a
         // session) plus the command itself, so a slow su grant
-        // cannot stretch the total wait beyond TIMEOUT_MS.
+        // cannot stretch the total wait beyond the caller's bound.
         long deadline = System.nanoTime()
-            + TimeUnit.MILLISECONDS.toNanos(TIMEOUT_MS);
+            + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
         Session s = session;
         if (s == null || s.dead || !s.proc.isAlive()) {
             destroyLocked();

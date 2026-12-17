@@ -112,6 +112,7 @@
     <string name="root_access_hint">Mati secara default. Root hanya digunakan untuk mencantumkan klien ADB, membaca atau mengubah kunci ADB tersimpan, memutus klien (termasuk memulai ulang adbd), dan menghentikan proses turunan adbd. Tidak ada yang berjalan sebagai root sampai Anda mengaktifkannya; sebelum itu, hanya keberadaan biner su yang diperiksa.</string>
     <string name="root_available">Biner su ditemukan di perangkat ini.</string>
     <string name="root_not_detected">Biner su tidak ditemukan di lokasi biasa; fitur root tidak akan berfungsi.</string>
+    <string name="root_not_granted">Izin root tidak diberikan ke aplikasi ini; fitur root tetap nonaktif.</string>
     <string name="root_required">Aktifkan fitur root di Pengaturan terlebih dahulu</string>
     <string name="show_token">Tampilkan token</string>
     <string name="hide_token">Sembunyikan token</string>

@@ -593,21 +593,55 @@ public class SettingsActivity extends Activity {
         SharedPreferences cfg=getSharedPreferences("cfg",MODE_PRIVATE);
         sw.setOnCheckedChangeListener((b,checked)->{
             if (rootSwitchGuard) return;
-            if (!cfg.edit().putBoolean("root_enabled",checked).commit()) {
-                rootSwitchGuard=true;
-                b.setChecked(!checked);
-                rootSwitchGuard=false;
-                Toast.makeText(this,getString(R.string.operation_failed),Toast.LENGTH_SHORT).show();
+            if (!checked) {
+                if (!cfg.edit().putBoolean("root_enabled",false).commit()) {
+                    rootSwitchGuard=true;
+                    b.setChecked(true);
+                    rootSwitchGuard=false;
+                    Toast.makeText(this,getString(R.string.operation_failed),Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                // Turning it off closes the root shell synchronously
+                // (close() never waits for a command), so no queued
+                // exec can start a fresh su after opt-out and a quick
+                // toggle back on cannot be undone by a delayed close.
+                RootShell.get().close();
                 return;
             }
-            // Turning it off closes the root shell synchronously
-            // (close() never waits for a command), so no queued
-            // exec can start a fresh su after opt-out and a quick
-            // toggle back on cannot be undone by a delayed close.
-            // Turning it on explicitly reopens the shell gate but
-            // does not run su; the first root action will prompt.
-            if (checked) RootShell.get().reopen();
-            else RootShell.get().close();
+            // Turning it on first proves root is actually granted
+            // to this app: probe "id -u" through the root shell
+            // (longer deadline so the owner can answer the root
+            // manager's prompt) and only persist root_enabled when
+            // the shell really is uid 0. If the grant is denied,
+            // missing or times out, the switch reverts to off, the
+            // preference stays off, the shell gate closes again
+            // and an error is shown; root features never arm on an
+            // unverified grant.
+            b.setEnabled(false);
+            RootShell.get().reopen();
+            final String deniedMsg=getString(R.string.root_not_granted);
+            final String failMsg=getString(R.string.operation_failed);
+            new Thread(() -> {
+                boolean granted=false;
+                try {
+                    String out=RootShell.get().exec("id -u",30000);
+                    granted="0".equals(out.trim());
+                } catch (Exception ignored) {}
+                boolean saved=granted
+                    && cfg.edit().putBoolean("root_enabled",true).commit();
+                if (!saved) RootShell.get().close();
+                final boolean okGranted=granted;
+                final boolean okSaved=saved;
+                runOnUiThread(() -> {
+                    b.setEnabled(true);
+                    if (okSaved) return;
+                    rootSwitchGuard=true;
+                    b.setChecked(false);
+                    rootSwitchGuard=false;
+                    Toast.makeText(getApplicationContext(),
+                        okGranted?failMsg:deniedMsg,Toast.LENGTH_LONG).show();
+                });
+            }).start();
         });
     }
     private void bindBlurSwitch(ModernSwitch sw){

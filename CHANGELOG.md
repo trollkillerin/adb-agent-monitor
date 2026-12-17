@@ -11,6 +11,58 @@ Material Symbols "settings" gear under the Apache License 2.0
 
 ## Unreleased
 
+## 1.0.2
+
+### Added
+
+- Native `SOCK_DESTROY` helper (`app/src/main/cpp/sockdestroy.c`,
+  packaged as `lib/<abi>/libsockdestroy.so` for arm64-v8a,
+  armeabi-v7a, x86_64 and x86, compiled with the pinned NDK
+  27.2.12479018 clang at API 26, stripped, no build-id).
+  Disconnecting a client or the agent now executes it directly
+  as root instead of starting an ART VM through `app_process`
+  for every socket; the equivalent Java helper remains as
+  fallback when the binary is missing or cannot be executed,
+  and success is still only reported after `ss` verifies the
+  socket pair disappeared. The manifest sets
+  `extractNativeLibs=true` so the helper is extracted for direct
+  execution. Building from source now also requires the pinned
+  NDK; the SBOM lists it as a build tool.
+
+### Fixed
+
+- Directory fsync after atomic renames now opens the directory
+  with `Os.open(O_RDONLY|O_DIRECTORY)` and `Os.fsync` instead of
+  `FileInputStream(dir)`, which fails with EISDIR on some
+  kernels/filesystems and silently skipped the sync there. It
+  remains best-effort.
+- Process-tree collection no longer depends on `pgrep`: the
+  persistent-session tree kill, the one-shot command timeout
+  kill (now the same verified script instead of a weaker
+  recursive `kill -9`), stopping `adbd` children, and the
+  `adbd` restart check collect descendants with one POSIX awk
+  invocation per round over `/proc/<pid>/stat`, parsing each
+  stat after the last `) ` so a `comm` with spaces or
+  parentheses cannot shift fields, with start-time rechecks
+  before signalling unchanged. The stated limits are unchanged:
+  a process that already detached and reparented itself away
+  from the shell may survive.
+- Turning on **Allow root features** now proves root is actually
+  granted to the app before arming anything: it probes `id -u`
+  through the root shell (with time to answer the root manager's
+  prompt) and only persists the setting when the shell really is
+  uid 0. If the grant is denied, missing or times out, the
+  switch reverts to off and an error is shown instead of leaving
+  root features enabled but failing on every use. The grant is
+  re-proved the same way when the app is reopened, so revoking
+  root in the root manager and relaunching the app turns the
+  setting back off instead of leaving it on.
+- The event server only calls `setSoTimeout` when the header or
+  body buffer is empty and the next read can actually block on
+  the network, instead of once per buffered byte. Absolute
+  header/total deadlines and the 408/431/400 responses are
+  unchanged.
+
 ## 1.0.1
 
 ### Added
