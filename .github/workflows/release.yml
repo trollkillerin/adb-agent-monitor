@@ -269,6 +269,7 @@ jobs:
             --apk build/adb-agent-monitor-release.apk \
             --cert-digest "$cert_digest" \
             --sbom adb-agent-monitor.spdx.json \
+            --changelog CHANGELOG.md \
             --output build/RELEASE-NOTES.md
           cat build/RELEASE-NOTES.md
 

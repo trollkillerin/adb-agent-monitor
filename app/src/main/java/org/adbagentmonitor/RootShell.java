@@ -28,12 +28,32 @@ import java.util.concurrent.locks.ReentrantLock;
  * of root, cleared private data, or the activity was destroyed.
  * The shell only becomes usable again through an explicit reopen()
  * from a legitimate re-enable path (root toggled back on, activity
- * recreated with root still on); exec() itself never reopens. */
+ * recreated with root still on); exec() itself never reopens.
+ *
+ * Before the first command on a session, the shell reports its own
+ * PID ($$, never reflection on hidden Process internals) and any
+ * shell banner lines are discarded. On timeout, output overflow or
+ * interruption of a running command, that PID is used to kill the
+ * whole process tree still attached to the shell: descendants are
+ * collected repeatedly, SIGSTOPped so they cannot spawn more, then
+ * SIGKILLed and verified gone (zombies count as gone), with each
+ * PID rechecked against its /proc start time before signalling so
+ * a reused PID is never killed. The root of the tree must still
+ * look like a shell (comm check) or the tree kill refuses. Limits,
+ * stated plainly: a process that already detached and reparented
+ * itself away from the shell before the timeout cannot be
+ * attributed to the command safely and may survive, and if root
+ * was turned off (close()) before the cleanup could start, no new
+ * su is spawned for it -- the fallback is destroyForcibly() on the
+ * direct su process only. */
 public class RootShell {
     private static final long TIMEOUT_MS = 8000;
     private static final int MAX_OUTPUT_CHARS = 1_000_000;
     private static final int MAX_LINE_CHARS = 65536;
     private static final int MAX_QUEUED_LINES = 256;
+    private static final int MAX_BANNER_LINES = 64;
+    private static final long TREE_KILL_WAIT_MS = 3000;
+    private static final String PID_PREFIX = "ADB_AGENT_MONITOR_PID=";
     private static final Object EOF = new Object();
     private static RootShell instance;
 
@@ -43,6 +63,10 @@ public class RootShell {
         final LinkedBlockingQueue<Object> lines =
             new LinkedBlockingQueue<>(MAX_QUEUED_LINES);
         volatile boolean dead;
+        // The shell's own PID, learned from its $$ marker before the
+        // first command; 0 until then. Used only to kill the tree
+        // of a timed-out/overflowing/interrupted command.
+        volatile long shellPid;
         final AtomicBoolean destroyed = new AtomicBoolean();
         Session(Process proc, BufferedWriter in) {
             this.proc = proc;
@@ -191,18 +215,142 @@ public class RootShell {
         destroySession(s);
     }
 
+    /** Destroy the current session and kill the whole process tree
+     *  still attached to its shell. Used when a command is hung
+     *  (timeout), flooding (output overflow) or interrupted: merely
+     *  destroying the direct su process would orphan the command's
+     *  children. */
+    private void destroyLockedTree(long gen) {
+        Session s = session;
+        session = null;
+        destroySessionTree(s, gen);
+    }
+
     private void destroyIfCurrent(Session s) {
         if (session == s) session = null;
         destroySession(s);
     }
 
-    private static void destroySession(Session s) {
-        if (s == null || !s.destroyed.compareAndSet(false, true)) return;
-        s.dead = true;
+    private static void closeSessionStreams(Session s) {
         try { s.in.close(); } catch (Exception ignored) {}
         try { s.proc.getOutputStream().close(); } catch (Exception ignored) {}
         try { s.proc.getInputStream().close(); } catch (Exception ignored) {}
         try { s.proc.getErrorStream().close(); } catch (Exception ignored) {}
+    }
+
+    private static void destroySession(Session s) {
+        if (s == null || !s.destroyed.compareAndSet(false, true)) return;
+        s.dead = true;
+        closeSessionStreams(s);
+        s.proc.destroyForcibly();
+    }
+
+    /** POSIX sh script, run as root via a one-shot su -c, that kills
+     *  the tree rooted at the persistent shell. The shell PID is a
+     *  validated integer embedded by killTreeScript(), never text
+     *  from command output. Descendants are collected repeatedly
+     *  and SIGSTOPped (children before the shell, post-order) until
+     *  a full round finds nothing new, so a still-running child
+     *  cannot keep spawning orphans while the kill proceeds; then
+     *  every collected PID is SIGKILLed and verified gone, zombies
+     *  counting as gone. Each PID is recorded with its /proc start
+     *  time and rechecked before every signal, so a PID reused in
+     *  the meantime is never signalled. The tree root must still
+     *  have a shell comm, or the script refuses (exit 2) rather
+     *  than kill an unrelated tree. Bounded: at most 4096 PIDs,
+     *  50 collect rounds and about 2 s of verification. A process
+     *  in uninterruptible sleep can outlast the verification; the
+     *  script then exits 1 and the caller still destroys su. */
+    private static String killTreeScript(long shellPid) {
+        return "root=" + shellPid + "; "
+            + "comm=$(cat /proc/$root/comm 2>/dev/null); "
+            + "case \"$comm\" in sh|mksh|bash|ash|dash|su) ;; "
+            + "*) exit 2;; esac; "
+            + "stat_rest(){ s=$(cat /proc/$1/stat 2>/dev/null) "
+            + "|| return 1; printf '%s' \"${s##*) }\"; }; "
+            + "start_of(){ r=$(stat_rest $1) || return 1; "
+            + "set -- $r; printf '%s' \"${20}\"; }; "
+            + "state_of(){ r=$(stat_rest $1) || return 1; "
+            + "set -- $r; printf '%s' \"$1\"; }; "
+            + "collect(){ for c in $(pgrep -P $1 2>/dev/null); "
+            + "do collect $c; done; printf '%s\\n' $1; }; "
+            + "seen=' '; count=0; round=0; "
+            + "while [ $round -lt 50 ]; do "
+            + "round=$((round+1)); added=0; "
+            + "for pid in $(collect $root); do "
+            + "case \"$seen\" in *\" $pid:\"*) continue;; esac; "
+            + "st=$(start_of $pid) || continue; "
+            + "seen=\"$seen$pid:$st \"; count=$((count+1)); added=1; "
+            + "if [ \"$(start_of $pid)\" = \"$st\" ]; "
+            + "then kill -STOP $pid 2>/dev/null; fi; "
+            + "if [ $count -ge 4096 ]; then break; fi; "
+            + "done; "
+            + "if [ $added -eq 0 ] || [ $count -ge 4096 ]; "
+            + "then break; fi; "
+            + "done; "
+            + "for e in $seen; do pid=${e%%:*}; st=${e#*:}; "
+            + "if [ \"$(start_of $pid)\" = \"$st\" ]; "
+            + "then kill -9 $pid 2>/dev/null; fi; done; "
+            + "try=0; "
+            + "while [ $try -lt 40 ]; do alive=0; "
+            + "for e in $seen; do pid=${e%%:*}; st=${e#*:}; "
+            + "if [ \"$(start_of $pid)\" = \"$st\" ] "
+            + "&& [ \"$(state_of $pid)\" != Z ]; "
+            + "then alive=1; kill -9 $pid 2>/dev/null; fi; done; "
+            + "if [ $alive -eq 0 ]; then exit 0; fi; "
+            + "try=$((try+1)); sleep 0.05 2>/dev/null || sleep 1; "
+            + "done; exit 1";
+    }
+
+    private void destroySessionTree(Session s, long gen) {
+        if (s == null || !s.destroyed.compareAndSet(false, true)) return;
+        s.dead = true;
+        long shellPid = s.shellPid;
+        if (shellPid > 1 && shellPid <= Integer.MAX_VALUE) {
+            Process killer = null;
+            try {
+                // Spawn decision and close() are mutually exclusive,
+                // exactly as in startLocked(): either the cleanup su
+                // is spawned before close() marks the shell closed,
+                // or root was turned off first and no new su runs
+                // for the cleanup at all.
+                synchronized (stateLock) {
+                    checkOpenLocked(gen);
+                    killer = Runtime.getRuntime().exec(new String[]{
+                        "su", "-c", killTreeScript(shellPid)});
+                }
+            } catch (Exception ignored) {
+                killer = null;
+            }
+            if (killer != null) {
+                final Process k = killer;
+                Thread drain = new Thread(() -> {
+                    try {
+                        byte[] buf = new byte[8192];
+                        while (k.getInputStream().read(buf) > 0) { }
+                    } catch (Exception ignored) {}
+                }, "rootshell-killtree-stdout");
+                drain.setDaemon(true); drain.start();
+                Thread drainErr = new Thread(() -> {
+                    try {
+                        byte[] buf = new byte[8192];
+                        while (k.getErrorStream().read(buf) > 0) { }
+                    } catch (Exception ignored) {}
+                }, "rootshell-killtree-stderr");
+                drainErr.setDaemon(true); drainErr.start();
+                try {
+                    if (!k.waitFor(TREE_KILL_WAIT_MS,
+                            TimeUnit.MILLISECONDS))
+                        k.destroyForcibly();
+                } catch (InterruptedException e) {
+                    k.destroyForcibly();
+                    Thread.currentThread().interrupt();
+                } catch (Exception ignored) {
+                    k.destroyForcibly();
+                }
+            }
+        }
+        closeSessionStreams(s);
         s.proc.destroyForcibly();
     }
 
@@ -226,43 +374,25 @@ public class RootShell {
         }
     }
 
-    private String execLocked(String cmd, long gen) throws Exception {
-        Session s = session;
-        if (s == null || s.dead || !s.proc.isAlive()) {
-            destroyLocked();
-            s = startLocked(gen);
-        }
-        // Drain anything a previous (timed-out/failed) command left in
-        // this session's queue so it cannot be mistaken for this
-        // command's output. Normally empty: exec is synchronized and
-        // a failed exec destroys the session.
-        s.lines.clear();
-        if (s.dead || !s.proc.isAlive()) {
-            // Reader hit EOF between the check above and the clear
-            // (which may have dropped the EOF sentinel): restart once
-            // instead of waiting out the full timeout on a dead shell.
-            destroyLocked();
-            s = startLocked(gen);
-        }
-        // Last check before the command reaches su: a close() that
-        // landed while the session was being (re)started destroys
-        // the session, and this call must not write into a
-        // replacement shell from a newer generation.
+    /** Learn the shell's own PID before the first command on a
+     *  session, discarding any shell banner lines. The marker is
+     *  printed by the shell itself ($$) before any command output
+     *  exists, so command output cannot spoof the PID the tree
+     *  kill later targets; the kill script additionally refuses a
+     *  root whose comm is not a shell. Shares the command's
+     *  deadline: a su prompt that is never granted times out here,
+     *  before the command is sent, so nothing was spawned to
+     *  orphan and the plain destroy is enough. */
+    private void learnShellPid(Session s, long deadline) throws Exception {
+        if (s.shellPid > 0) return;
         try {
-            checkOpen(gen);
-        } catch (IOException closedNow) {
-            destroyIfCurrent(s);
-            throw closedNow;
-        }
-        String marker = "__FIN_" + UUID.randomUUID().toString().replace("-", "") + "__";
-        try {
-            s.in.write(cmd + "; echo " + marker + "\n"); s.in.flush();
+            s.in.write("printf '" + PID_PREFIX + "%s\\n' \"$$\"\n");
+            s.in.flush();
         } catch (Exception e) {
             destroyLocked();
             throw e;
         }
-        StringBuilder sb = new StringBuilder();
-        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TIMEOUT_MS);
+        int bannerLines = 0;
         try {
             while (true) {
                 long remaining = deadline - System.nanoTime();
@@ -280,19 +410,108 @@ public class RootShell {
                     throw new IOException("RootShell closed");
                 }
                 String line = (String) item;
-                if (line.equals(marker)) break;
-                sb.append(line).append("\n");
-                if (sb.length() > MAX_OUTPUT_CHARS) {
+                if (line.startsWith(PID_PREFIX)) {
+                    try {
+                        long pid = Long.parseLong(
+                            line.substring(PID_PREFIX.length()).trim());
+                        if (pid > 1 && pid <= Integer.MAX_VALUE) {
+                            s.shellPid = pid;
+                            return;
+                        }
+                    } catch (NumberFormatException ignored) {}
+                }
+                if (++bannerLines > MAX_BANNER_LINES) {
                     destroyLocked();
-                    throw new IOException("RootShell output too large");
+                    throw new IOException("RootShell banner too large");
                 }
             }
         } catch (InterruptedException e) {
             destroyLocked();
             Thread.currentThread().interrupt();
             throw new IOException("RootShell interrupted", e);
-        } catch (RuntimeException e) {
+        }
+    }
+
+    private String execLocked(String cmd, long gen) throws Exception {
+        // One deadline for the PID handshake (first command on a
+        // session) plus the command itself, so a slow su grant
+        // cannot stretch the total wait beyond TIMEOUT_MS.
+        long deadline = System.nanoTime()
+            + TimeUnit.MILLISECONDS.toNanos(TIMEOUT_MS);
+        Session s = session;
+        if (s == null || s.dead || !s.proc.isAlive()) {
             destroyLocked();
+            s = startLocked(gen);
+        }
+        // Drain anything a previous (timed-out/failed) command left in
+        // this session's queue so it cannot be mistaken for this
+        // command's output. Normally empty: exec is synchronized and
+        // a failed exec destroys the session.
+        s.lines.clear();
+        if (s.dead || !s.proc.isAlive()) {
+            // Reader hit EOF between the check above and the clear
+            // (which may have dropped the EOF sentinel): restart once
+            // instead of waiting out the full timeout on a dead shell.
+            destroyLocked();
+            s = startLocked(gen);
+        }
+        // Last check before anything reaches su: a close() that
+        // landed while the session was being (re)started destroys
+        // the session, and this call must not write into a
+        // replacement shell from a newer generation.
+        try {
+            checkOpen(gen);
+        } catch (IOException closedNow) {
+            destroyIfCurrent(s);
+            throw closedNow;
+        }
+        learnShellPid(s, deadline);
+        // The handshake may have waited on a su grant while close()
+        // ran; revalidate before the command itself is written.
+        try {
+            checkOpen(gen);
+        } catch (IOException closedNow) {
+            destroyIfCurrent(s);
+            throw closedNow;
+        }
+        String marker = "__FIN_" + UUID.randomUUID().toString().replace("-", "") + "__";
+        try {
+            s.in.write(cmd + "; echo " + marker + "\n"); s.in.flush();
+        } catch (Exception e) {
+            destroyLocked();
+            throw e;
+        }
+        StringBuilder sb = new StringBuilder();
+        try {
+            while (true) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) {
+                    destroyLockedTree(gen);
+                    throw new IOException("RootShell timeout");
+                }
+                Object item = s.lines.poll(remaining, TimeUnit.NANOSECONDS);
+                if (item == null) {
+                    destroyLockedTree(gen);
+                    throw new IOException("RootShell timeout");
+                }
+                if (item == EOF) {
+                    destroyLocked();
+                    throw new IOException("RootShell closed");
+                }
+                String line = (String) item;
+                if (line.equals(marker)) break;
+                sb.append(line).append("\n");
+                if (sb.length() > MAX_OUTPUT_CHARS) {
+                    destroyLockedTree(gen);
+                    throw new IOException("RootShell output too large");
+                }
+            }
+        } catch (InterruptedException e) {
+            destroyLockedTree(gen);
+            Thread.currentThread().interrupt();
+            throw new IOException("RootShell interrupted", e);
+        } catch (RuntimeException e) {
+            destroyLockedTree(gen);
             throw e;
         }
         return sb.toString();
@@ -319,6 +538,9 @@ public class RootShell {
         } else {
             // A command is hung holding the lock: destroying its
             // session makes exec() observe EOF and release the lock.
+            // No tree kill here: close() means root was turned off,
+            // so no new su may run for cleanup; descendants of the
+            // hung command may survive this path, as documented.
             Session s = session;
             session = null;
             destroySession(s);

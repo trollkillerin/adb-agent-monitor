@@ -9,6 +9,8 @@ Usage:
     send.py daemon                 # internal: spool retry + presence loop
     send.py identity [--force]     # send agent identity now
     send.py identity-reset         # forget the local identity marker
+    send.py setup [--event-urls U] [--agent-ip IP] [--yes] [--no-test]
+                                   # assisted secure configuration
     send.py check                  # validate monitoring prerequisites
     send.py health                 # print ok (wrapper liveness probe)
     send.py gate [--force] -- <adb argv...>   # reconnection gate (wrapper)
@@ -66,6 +68,19 @@ a trailing " # comment" is stripped, no shell expansion of any kind),
 non-allowlisted lines are ignored with a warning, never executed.
 ADB_AGENT_MONITOR_FORCE is deliberately NOT a config key: it is read by
 the wrapper from the environment only and must be exactly "1".
+
+Assisted setup (`send.py setup`) writes config.env and the token file
+for you: it prompts for the event endpoint(s) and this machine's
+private-network IP, reads the app-generated pairing token with hidden
+input (never from argv, where it would land in shell history and
+process listings, and never through a QR code or short pairing code),
+validates every value with the same rules the client enforces at
+runtime, preserves other existing config keys, writes both files
+atomically with mode 600 in a mode-700 directory, and then verifies
+the result with an authenticated GET /blocked -- which sends no
+presence and never lifts the reconnection block. There is no
+unauthenticated pairing endpoint: the token stays the random 256-bit
+value the app generated, copied by the user from Settings.
 
 State, spool and dead-letter directories are mode 700; event, marker,
 lock, flag, config and token files are mode 600 (the client tightens
@@ -125,6 +140,7 @@ http_proxy/https_proxy/all_proxy from the environment.
 import base64
 import codecs
 import fcntl
+import getpass
 import hashlib
 import ipaddress
 import json
@@ -900,6 +916,19 @@ def token():
              "treating it as missing")
         return ""
     return value
+
+
+def valid_pairing_token(value):
+    """True only for an app-generated token: 64 lowercase hex chars
+    (32 random bytes) using at least 10 distinct hex digits, the
+    same strength rule the app applies to its stored token. Setup
+    refuses anything else, so a hand-typed or truncated value can
+    never be configured by mistake."""
+    if not value or len(value) != 64:
+        return False
+    if any(c not in "0123456789abcdef" for c in value):
+        return False
+    return len(set(value)) >= 10
 
 
 def token_fingerprint():
@@ -4978,6 +5007,284 @@ def check():
     return problems
 
 
+def _config_value_text(value):
+    """Serialize one config.env value so parse_config_text reads it
+    back exactly. Plain when safe, single-quoted otherwise, and
+    double-quoted with the parser's escapes when the value itself
+    contains a single quote."""
+    if value and value.strip() == value and not any(
+            c in value for c in " \t#'\"\\$"):
+        return value
+    if "'" not in value:
+        return "'%s'" % value
+    escaped = (value.replace("\\", "\\\\").replace('"', '\\"')
+               .replace("\n", "\\n").replace("\r", "\\r")
+               .replace("\t", "\\t").replace("$", "\\$"))
+    return '"%s"' % escaped
+
+
+def _setup_existing_pairing():
+    """The configured token when it is present, securable and
+    app-generated strength; '' otherwise. Raises MonitorError when
+    a token file exists but cannot be secured, so setup never
+    overwrites a planted symlink/FIFO or foreign-owned file."""
+    refresh_config()
+    if not secure_file(TOKEN_FILE, "token file"):
+        return ""
+    raw = read_regular_file(TOKEN_FILE, 4096)
+    if raw is None:
+        return ""
+    try:
+        value = raw.decode("utf-8").strip()
+    except UnicodeDecodeError:
+        return ""
+    return value if valid_pairing_token(value) else ""
+
+
+def setup(event_urls=None, agent_ip=None, assume_yes=False,
+          test_connection=True, input_fn=None, password_fn=None,
+          out_fn=None):
+    """Assisted secure configuration. Returns 0 when the written
+    configuration passes check() and, unless test_connection is
+    off, the app answers an authenticated GET /blocked; 1 when the
+    files were written but verification did not pass. Raises
+    MonitorError (writing nothing) on invalid supplied values, an
+    unsecurable existing file, or an aborted prompt.
+
+    The pairing token is read with hidden input only: there is no
+    --token option, no QR code and no short pairing code, and no
+    unauthenticated endpoint is involved. Existing config keys
+    other than the endpoint/agent IP are preserved."""
+    ask = input if input_fn is None else input_fn
+    ask_secret = getpass.getpass if password_fn is None else password_fn
+    out = print if out_fn is None else out_fn
+    refresh_config(force=True)
+    ensure_state()
+    # Refuse to merge over a config that exists but cannot be
+    # secured (symlink/FIFO/foreign owner): read_config_file would
+    # silently ignore it and setup would lose its keys.
+    secure_file(CONFIG_PATH, "config file")
+    existing = read_config_file()
+    existing_pairing = _setup_existing_pairing()
+    # A custom token file outside the state directory: never chmod
+    # a shared parent directory to 700 as a side effect of writing
+    # the token. Require it to be private already (or missing, in
+    # which case it is created mode 700).
+    token_dir = os.path.dirname(os.path.abspath(TOKEN_FILE))
+    if token_dir != os.path.abspath(STATE_HOME):
+        try:
+            dir_mode = stat.S_IMODE(os.lstat(token_dir).st_mode)
+        except OSError:
+            dir_mode = 0o700
+        if dir_mode & 0o077:
+            raise MonitorError(
+                "token directory %s is mode %o; setup will not "
+                "chmod a shared directory -- point "
+                "ADB_AGENT_MONITOR_TOKEN_FILE into a private "
+                "mode-700 directory first" % (token_dir, dir_mode))
+
+    def prompt_value(label, default):
+        suffix = " [%s]" % default if default else ""
+        try:
+            answer = ask("%s%s: " % (label, suffix))
+        except (EOFError, KeyboardInterrupt):
+            raise MonitorError("setup aborted; nothing written")
+        answer = (answer or "").strip()
+        return answer if answer else default
+
+    # Event endpoint(s).
+    if event_urls is not None:
+        urls = [u.strip() for u in event_urls.split(",") if u.strip()]
+        for url in urls:
+            ok, err = validate_event_url(url)
+            if not ok:
+                raise MonitorError(
+                    "invalid event endpoint %r: %s" % (url, err))
+        if not urls:
+            raise MonitorError("no event endpoint supplied")
+    else:
+        default_urls = existing.get(
+            "ADB_AGENT_MONITOR_EVENT_URLS", "").strip() \
+            or "http://127.0.0.1:5556/event"
+        out("Event endpoint of the app: http://127.0.0.1:5556/event "
+            "with a local forwarder, or http://<phone private-VPN "
+            "IP>:5556/event direct (CGNAT 100.64.0.0/10 or ULA "
+            "fc00::/7; bracket an IPv6 address). Comma-separate "
+            "several endpoints to try them in order.")
+        while True:
+            answer = prompt_value("Event endpoint(s)", default_urls)
+            urls = [u.strip() for u in answer.split(",") if u.strip()]
+            errors = ["%s: %s" % (u, validate_event_url(u)[1])
+                      for u in urls if not validate_event_url(u)[0]]
+            if urls and not errors:
+                break
+            out("Invalid endpoint: %s" % (
+                "; ".join(errors) if errors else "empty"))
+
+    # This machine's private-network IP (presence/disconnect target).
+    if agent_ip is not None:
+        chosen_ip = agent_ip.strip()
+        if chosen_ip == "-":
+            chosen_ip = ""
+        if chosen_ip:
+            ok, err = validate_agent_ip(chosen_ip)
+            if not ok:
+                raise MonitorError(
+                    "invalid agent IP %r: %s" % (chosen_ip, err))
+    else:
+        default_ip = existing.get(
+            "ADB_AGENT_MONITOR_AGENT_IP", "").strip()
+        out("This machine's private-network IP, sent with presence "
+            "so the app can identify and disconnect exactly this "
+            "agent. Enter - to leave it unset (disconnect targeting "
+            "then cannot identify this machine).")
+        while True:
+            answer = prompt_value("Agent IP", default_ip)
+            if answer == "-":
+                chosen_ip = ""
+                break
+            ok, err = validate_agent_ip(answer)
+            if ok:
+                chosen_ip = answer
+                break
+            out("Invalid agent IP: %s" % err)
+
+    # Pairing token: hidden input only, app-generated strength only.
+    if existing_pairing:
+        out("A pairing token is already configured. Leave the next "
+            "prompt blank to keep it, or paste the current token "
+            "from Settings -> Connection in the app to replace it.")
+    else:
+        out("Paste the pairing token from Settings -> Connection "
+            "in the app. Input is hidden; the token is never "
+            "printed, logged or taken from the command line.")
+    while True:
+        try:
+            entered = ask_secret("Pairing token (hidden): ")
+        except (EOFError, KeyboardInterrupt):
+            raise MonitorError("setup aborted; nothing written")
+        entered = (entered or "").strip()
+        if not entered and existing_pairing:
+            chosen_pairing = existing_pairing
+            break
+        if valid_pairing_token(entered):
+            chosen_pairing = entered
+            break
+        out("That is not an app-generated token (64 lowercase hex "
+            "characters). Copy it again from Settings -> "
+            "Connection; nothing was written.")
+
+    preserved = [k for k in CONFIG_KEYS
+                 if k in existing and k not in (
+                     "ADB_AGENT_MONITOR_EVENT_URLS",
+                     "ADB_AGENT_MONITOR_AGENT_IP")]
+    out("Ready to write:")
+    out("  endpoints: %s" % ",".join(urls))
+    out("  agent IP: %s" % (chosen_ip or "(not set)"))
+    out("  config: %s (mode 600)" % CONFIG_PATH)
+    out("  token: %s (mode 600, value not shown)" % TOKEN_FILE)
+    if preserved:
+        out("  preserving existing keys: %s" % ", ".join(preserved))
+    overridden = [k for k in (
+        "ADB_AGENT_MONITOR_EVENT_URLS", "ADB_AGENT_MONITOR_AGENT_IP",
+        "ADB_AGENT_MONITOR_TOKEN_FILE") if k in os.environ]
+    if overridden:
+        out("  warning: %s set in the environment override the "
+            "written config while they are set"
+            % ", ".join(overridden))
+    if test_connection:
+        out("  then verify with an authenticated GET /blocked "
+            "(sends no presence, never lifts the block)")
+    if not assume_yes:
+        try:
+            confirm = ask("Write this configuration? [y/N]: ")
+        except (EOFError, KeyboardInterrupt):
+            raise MonitorError("setup aborted; nothing written")
+        if (confirm or "").strip().lower() not in ("y", "yes"):
+            raise MonitorError("setup aborted; nothing written")
+
+    merged = dict(existing)
+    merged["ADB_AGENT_MONITOR_EVENT_URLS"] = ",".join(urls)
+    if chosen_ip:
+        merged["ADB_AGENT_MONITOR_AGENT_IP"] = chosen_ip
+    else:
+        merged.pop("ADB_AGENT_MONITOR_AGENT_IP", None)
+    lines = [
+        "# Written by send.py setup. The pairing token lives in its",
+        "# own mode-600 file, never here. Never commit this file:",
+        "# it contains your phone's addresses.",
+    ]
+    for key in CONFIG_KEYS:
+        if key in merged:
+            lines.append("%s=%s" % (key, _config_value_text(
+                merged[key])))
+    config_text = "\n".join(lines) + "\n"
+    if chosen_pairing != existing_pairing:
+        atomic_write(TOKEN_FILE, (chosen_pairing + "\n").encode(), 0o600)
+    try:
+        atomic_write(CONFIG_PATH, config_text.encode(), 0o600)
+    except OSError as e:
+        raise MonitorError(
+            "token file updated but writing %s failed: %s"
+            % (CONFIG_PATH, e))
+    refresh_config(force=True)
+    out("Configuration written.")
+    problems = check()
+    for problem in problems:
+        out("warning: %s" % problem)
+    if not test_connection:
+        out("Connection not tested (--no-test). Run "
+            "'send.py check' and a wrapper command to verify.")
+        return 1 if problems else 0
+    blocked = poll_blocked()
+    if blocked is None:
+        out("Not verified: the app gave no authoritative answer. "
+            "Check the app is open, the private network is up, the "
+            "endpoint is the phone's CGNAT/ULA address (or your "
+            "forwarder), and the token matches Settings -> "
+            "Connection. The configuration above was still written.")
+        return 1
+    if blocked:
+        out("Verified: the app answered and the reconnection block "
+            "is ON. Setup did not lift it; reconnect only when you "
+            "explicitly decide to.")
+    else:
+        out("Verified: the app answered the authenticated check "
+            "and the reconnection block is off.")
+    return 1 if problems else 0
+
+
+def _parse_setup_args(args):
+    """Parse setup options. The token is deliberately not an
+    option: argv lands in shell history and process listings."""
+    opts = {"event_urls": None, "agent_ip": None,
+            "assume_yes": False, "test_connection": True}
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--yes":
+            opts["assume_yes"] = True
+            i += 1
+        elif arg == "--no-test":
+            opts["test_connection"] = False
+            i += 1
+        elif arg in ("--event-urls", "--agent-ip"):
+            if i + 1 >= len(args):
+                raise MonitorError("option %s needs a value" % arg)
+            key = "event_urls" if arg == "--event-urls" else "agent_ip"
+            opts[key] = args[i + 1]
+            i += 2
+        elif arg == "--token" or arg.startswith("--token" + "="):
+            raise MonitorError(
+                "the pairing token is never taken from the command "
+                "line; setup reads it with hidden input")
+        else:
+            raise MonitorError(
+                "usage: send.py setup [--event-urls U] "
+                "[--agent-ip IP] [--yes] [--no-test]")
+    return opts
+
+
 def _parse_opts(args, allowed):
     """Parse --key value options up to '--'; rest is returned verbatim."""
     opts = {}
@@ -5078,6 +5385,8 @@ def main(argv=None):
         if command == "identity-reset":
             reset_identity_marker()
             return 0
+        if command == "setup":
+            return setup(**_parse_setup_args(rest))
         if command == "check":
             problems = check()
             for problem in problems:

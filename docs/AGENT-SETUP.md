@@ -28,8 +28,12 @@ How it works:
   assigns the phone a CGNAT/ULA address, or a loopback forwarder. Android allows only one
   active VPN app at a time.
 - Events are authenticated with a random Bearer token that I will
-  configure on your side (`~/.adb-agent-monitor/token`, mode 600).
-  Never print, log, commit or share the token.
+  configure on your side (`~/.adb-agent-monitor/token`, mode 600),
+  normally by running `python3 client/send.py setup` myself: it
+  reads the token with hidden input and verifies the configuration
+  with an authenticated `GET /blocked`. Never ask me to paste the
+  token into chat or a command line, and never print, log, commit
+  or share it. There is no QR code or short pairing code.
 - While connected and not blocked, the sender posts an invisible
   presence heartbeat every 15 seconds, only while the stored ADB
   target verifies as state `device` (`adb get-state`/`devices`);

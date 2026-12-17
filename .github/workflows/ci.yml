@@ -83,6 +83,20 @@ jobs:
       - name: Run tooling and workflow tests
         run: python3 tests/test_repo_tooling.py
 
+      - name: RootShell timeout kills the whole process tree
+        run: |
+          mkdir -p build/rootshell-test/fake-bin \
+            build/rootshell-test/classes
+          printf '#!/bin/sh\nexec /bin/sh "$@"\n' \
+            > build/rootshell-test/fake-bin/su
+          chmod +x build/rootshell-test/fake-bin/su
+          javac -d build/rootshell-test/classes \
+            app/src/main/java/org/adbagentmonitor/RootShell.java \
+            tests/java/RootShellTimeoutTest.java
+          PATH="$PWD/build/rootshell-test/fake-bin:$PATH" \
+            timeout 60 java -cp build/rootshell-test/classes \
+            RootShellTimeoutTest build/rootshell-test/work
+
       - name: Build debug APK twice and compare (reproducibility)
         env:
           ANDROID_HOME: ${{ env.ANDROID_SDK_ROOT }}

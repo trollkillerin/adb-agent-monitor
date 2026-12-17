@@ -484,6 +484,32 @@ class ReleaseNotesAndSbomTest(unittest.TestCase):
             release_notes.build_notes("v1.2.3", "app.apk", "nope",
                                       cert_digest)
 
+    def test_notes_embed_changelog_entry(self):
+        changelog = (
+            "# Changelog\n\n## Unreleased\n\n## 1.2.3\n\n"
+            "### Added\n\n- A documented change.\n\n"
+            "## 1.2.2\n\n### Fixed\n\n- An older change.\n")
+        notes = release_notes.build_notes(
+            "v1.2.3", "app.apk", "a" * 64, "b" * 64,
+            changelog_text=changelog)
+        self.assertIn("### Added", notes)
+        self.assertIn("- A documented change.", notes)
+        self.assertNotIn("An older change", notes)
+        self.assertLess(notes.index("A documented change"),
+                        notes.index("## Requirements"))
+        # Missing, empty and pending entries fail, never publish
+        # notes without the documented changes.
+        for bad in ("# Changelog\n\n## Unreleased\n",
+                    "## 1.2.3\n\n## 1.2.2\n\n- old\n",
+                    "## 1.2.3\n\n- (pending, not yet released)\n"):
+            with self.assertRaises(ValueError):
+                release_notes.build_notes(
+                    "v1.2.3", "app.apk", "a" * 64, "b" * 64,
+                    changelog_text=bad)
+        # The workflow must actually pass the changelog.
+        self.assertIn("--changelog CHANGELOG.md",
+                      read(".github/workflows/release.yml"))
+
     def test_sbom_shape_and_toolchain_sync(self):
         sbom = generate_sbom.build_sbom(
             "app.apk", "b" * 64, "1.2.3", epoch=1700000000)
@@ -669,7 +695,11 @@ class DocumentationTest(unittest.TestCase):
                   "adb-agent-monitor/releases/latest")
         self.assertGreaterEqual(readme.count(latest), 2)
         self.assertIn("docs/assets/badges/version.svg", readme)
-        self.assertIn("v1.0.0", read("docs/assets/badges/version.svg"))
+        self.assertIn("v1.0.1", read("docs/assets/badges/version.svg"))
+        self.assertIn("Latest release: v1.0.1", readme)
+        manifest = read("app/src/main/AndroidManifest.xml")
+        self.assertIn('android:versionCode="101"', manifest)
+        self.assertIn('android:versionName="1.0.1"', manifest)
         base, _ = check_strings.load(
             ROOT / "app/src/main/res/values/strings.xml")
         problems = []
@@ -731,6 +761,13 @@ class DocumentationTest(unittest.TestCase):
         self.assertIn("Allow root features", quick_start)
         self.assertIn("off by default", quick_start)
         self.assertIn("root manager", quick_start)
+        # Assisted setup is the documented path, and it must stay
+        # free of QR/short-code pairing and argv tokens.
+        self.assertIn("python3 client/send.py setup", quick_start)
+        self.assertIn("hidden input", quick_start)
+        self.assertIn("no QR code", quick_start)
+        self.assertIn("no short pairing code", quick_start)
+        self.assertNotIn("PASTE_TOKEN_FROM_APP", quick_start)
 
     def test_blocked_daemon_sends_no_presence_or_identity(self):
         # Server acceptance of flushed command events while blocked
@@ -769,6 +806,10 @@ class DocumentationTest(unittest.TestCase):
             # destroyForcibly fallback.
             self.assertIn("self-reported PID", text, rel)
             self.assertIn("destroyForcibly()", text, rel)
+            # Persistent-session tree kill and its stated limits.
+            self.assertIn("whole process tree", text, rel)
+            self.assertIn("SIGSTOP", text, rel)
+            self.assertIn("reparented", text, rel)
         main = read("app/src/main/java/org/adbagentmonitor/"
                     "MainActivity.java")
         # No reflection on the hidden Process pid field: the
@@ -776,6 +817,18 @@ class DocumentationTest(unittest.TestCase):
         self.assertNotIn("getDeclaredField", main)
         self.assertIn("ADB_AGENT_MONITOR_PID=", main)
         self.assertIn("destroyForcibly()", main)
+        rootshell = read("app/src/main/java/org/adbagentmonitor/"
+                         "RootShell.java")
+        self.assertNotIn("getDeclaredField", rootshell)
+        self.assertIn("ADB_AGENT_MONITOR_PID=", rootshell)
+        self.assertIn("kill -STOP", rootshell)
+        self.assertIn("pgrep -P", rootshell)
+        self.assertIn("destroyLockedTree", rootshell)
+        # The regression test and its CI step stay wired up.
+        self.assertIn("RootShellTimeoutTest",
+                      read("tests/java/RootShellTimeoutTest.java"))
+        self.assertIn("RootShellTimeoutTest",
+                      read(".github/workflows/ci.yml"))
 
     def test_header_read_is_buffered_same_stream_for_body(self):
         service = read("app/src/main/java/org/adbagentmonitor/"
@@ -815,16 +868,27 @@ class DocumentationTest(unittest.TestCase):
         self.assertIn("--verify-tag", workflow)
         self.assertIn("git/refs", workflow)
 
-    def test_changelog_unreleased_and_finalized_1_0_0(self):
+    def test_changelog_unreleased_and_finalized_versions(self):
         changelog = read("CHANGELOG.md")
         self.assertIn("## Unreleased", changelog)
+        self.assertIn("## 1.0.1\n", changelog)
         self.assertIn("## 1.0.0\n", changelog)
         self.assertNotIn("(pending, not yet released)", changelog)
-        # Finalized entry comes before the last released version.
+        # Newest finalized entry first, history never rewritten:
+        # 1.0.1 sits between Unreleased and the intact 1.0.0 entry.
         self.assertLess(changelog.index("## Unreleased"),
+                        changelog.index("## 1.0.1"))
+        self.assertLess(changelog.index("## 1.0.1"),
                         changelog.index("## 1.0.0"))
-        entry = changelog.split("## 1.0.0", 1)[1]
+        entry = changelog.split("## 1.0.1", 1)[1] \
+            .split("## 1.0.0", 1)[0]
         self.assertIn("### Added", entry)
+        self.assertIn("### Fixed", entry)
+        self.assertIn("send.py setup", entry)
+        self.assertIn("RootShell", entry)
+        first = changelog.split("## 1.0.0", 1)[1]
+        self.assertIn("### Added", first)
+        self.assertIn("First public release (versionCode 100)", first)
         self.assertNotRegex(changelog, r"(?m)^## 0\.")
 
     def test_single_readme_and_no_credits_section(self):

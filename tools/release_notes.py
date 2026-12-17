@@ -6,11 +6,15 @@
 The release workflow uses this instead of generated notes, so the APK
 SHA-256 and the signing-certificate SHA-256 are part of the published
 notes by construction and can never be forgotten or drift from the
-uploaded files.
+uploaded files. With --changelog, the version's CHANGELOG.md entry
+is embedded in the notes, so every release is documented in place;
+a missing, empty or still-pending entry fails instead of publishing
+notes without a changelog.
 
 Usage:
-    release_notes.py --tag v1.0.0 --apk build/adb-agent-monitor-release.apk \
-        --cert-digest <hex from apksigner> [--sbom NAME] --output NOTES.md
+    release_notes.py --tag v1.0.1 --apk build/adb-agent-monitor-release.apk \
+        --cert-digest <hex from apksigner> [--sbom NAME] \
+        [--changelog CHANGELOG.md] --output NOTES.md
 """
 import argparse
 import hashlib
@@ -37,10 +41,47 @@ def normalize_digest(value, label):
     return compact.lower()
 
 
-def build_notes(tag, apk_name, apk_sha256, cert_digest, sbom_name=None):
+def changelog_entry(text, version):
+    """The CHANGELOG.md section body for one version, without its
+    heading. Raises ValueError when the section is missing, empty
+    or still marked pending, so a release cannot ship with notes
+    that silently omit its documented changes."""
+    lines = text.splitlines()
+    start = None
+    for index, line in enumerate(lines):
+        if line.strip() == f"## {version}":
+            start = index + 1
+            break
+    if start is None:
+        raise ValueError(f"CHANGELOG.md has no ## {version} entry")
+    body = []
+    for line in lines[start:]:
+        if line.startswith("## "):
+            break
+        body.append(line)
+    entry = "\n".join(body).strip()
+    if not entry:
+        raise ValueError(f"CHANGELOG.md ## {version} entry is empty")
+    if "pending" in entry.lower() and "not yet released" in \
+            entry.lower():
+        raise ValueError(
+            f"CHANGELOG.md ## {version} entry is still marked pending")
+    return entry
+
+
+def build_notes(tag, apk_name, apk_sha256, cert_digest, sbom_name=None,
+                changelog_text=None):
     apk_sha256 = normalize_digest(apk_sha256, "APK digest")
     cert_digest = normalize_digest(cert_digest, "certificate digest")
     version = tag[1:] if tag.startswith("v") else tag
+    if changelog_text is not None:
+        changed = [changelog_entry(changelog_text, version), ""]
+    else:
+        changed = [
+            f"See the {version} entry in `CHANGELOG.md` in this "
+            "repository for the changes in this release.",
+            "",
+        ]
     lines = [
         f"# ADB Agent Monitor {tag}",
         "",
@@ -49,9 +90,7 @@ def build_notes(tag, apk_name, apk_sha256, cert_digest, sbom_name=None):
         "",
         "## What's changed",
         "",
-        f"See the {version} entry in `CHANGELOG.md` in this repository "
-        "for the changes in this release.",
-        "",
+    ] + changed + [
         "## Requirements",
         "",
         "- Android 8.0 or newer (API 26+).",
@@ -102,12 +141,18 @@ def main(argv=None):
     parser.add_argument("--cert-digest", required=True)
     parser.add_argument("--sbom", default=None,
                         help="SBOM asset file name, if one is uploaded")
+    parser.add_argument("--changelog", default=None,
+                        help="CHANGELOG.md to embed the version entry "
+                             "from; a missing/pending entry fails")
     parser.add_argument("--output", required=True)
     args = parser.parse_args(argv)
     apk_path = Path(args.apk)
     try:
+        changelog_text = Path(args.changelog).read_text(
+            encoding="utf-8") if args.changelog else None
         notes = build_notes(args.tag, apk_path.name, sha256_file(apk_path),
-                            args.cert_digest, args.sbom)
+                            args.cert_digest, args.sbom,
+                            changelog_text=changelog_text)
     except (OSError, ValueError) as exc:
         print(f"::error::{exc}", file=sys.stderr)
         return 1

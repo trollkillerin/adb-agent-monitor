@@ -31,6 +31,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WRAPPER = os.path.join(ROOT, "client", "adb-agent-monitor.sh")
 SEND = os.path.join(ROOT, "client", "send.py")
 TOKEN = "test-token-1234567890"
+# App-generated shape (64 lowercase hex, many distinct digits) for
+# setup tests; built by repetition so no long literal sits in tree.
+PAIRING_VALUE = "0123456789abcdef" * 4
 
 
 def load_send(env):
@@ -121,6 +124,7 @@ class FakeServer:
         self.event_reply = None   # (code, body bytes) forced POST reply
         self.blocked_reply = None  # (code, body bytes) forced GET reply
         self.event_delay = 0      # seconds to delay POST replies
+        self.expected_token = TOKEN
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -153,7 +157,10 @@ class FakeServer:
                 outer.requests.append(
                     ("GET", self.path, self.headers.get("Authorization")))
                 if self.path == "/blocked":
-                    if outer.blocked_reply is not None:
+                    if self.headers.get("Authorization") != \
+                            "Bearer " + outer.expected_token:
+                        self._reply(401)
+                    elif outer.blocked_reply is not None:
                         code, reply_body = outer.blocked_reply
                         self._reply(code, body=reply_body)
                     else:
@@ -169,7 +176,8 @@ class FakeServer:
                 if outer.redirect_to:
                     self._reply(302, b"", {"Location": outer.redirect_to})
                     return
-                if self.headers.get("Authorization") != "Bearer " + TOKEN:
+                if self.headers.get("Authorization") != \
+                        "Bearer " + outer.expected_token:
                     self._reply(401)
                     return
                 if outer.event_delay:
@@ -395,6 +403,170 @@ class ConfigParserTests(ClientTestCase):
             f.write("ADB_AGENT_MONITOR_AGENT_NAME=From File\n")
         send = load_send(self.env(ADB_AGENT_MONITOR_AGENT_NAME=""))
         self.assertEqual(send.AGENT_NAME, "")
+
+
+class SetupTests(ClientTestCase):
+    def load_bare(self):
+        # No endpoint/agent-IP environment: setup must write config
+        # that stands on its own, with no env override masking it.
+        return load_send({"ADB_AGENT_MONITOR_HOME": self.state})
+
+    def run_setup(self, send, answers, secrets, **kwargs):
+        answer_iter = iter(answers)
+        secret_iter = iter(secrets)
+        printed = []
+        rc = send.setup(
+            input_fn=lambda prompt="": next(answer_iter),
+            password_fn=lambda prompt="": next(secret_iter),
+            out_fn=printed.append, **kwargs)
+        return rc, "\n".join(printed)
+
+    def test_setup_writes_private_config_and_verifies(self):
+        config = os.path.join(self.state, "config.env")
+        with open(config, "w") as f:
+            f.write("ADB_AGENT_MONITOR_AGENT_NAME=Your Agent\n"
+                    "ADB_AGENT_MONITOR_TIMEOUT=1\n")
+        os.chmod(config, 0o600)
+        self.server.expected_token = PAIRING_VALUE
+        send = self.load_bare()
+        rc, printed = self.run_setup(
+            send,
+            [self.server.url, "100.64.0.9", "y"],
+            [PAIRING_VALUE])
+        self.assertEqual(rc, 0, printed)
+        self.assertIn("Verified", printed)
+        self.assertNotIn(PAIRING_VALUE, printed)
+        with open(config) as f:
+            text = f.read()
+        self.assertNotIn(PAIRING_VALUE, text)
+        values, warnings = send.parse_config_text(text)
+        self.assertEqual(warnings, [])
+        self.assertEqual(values["ADB_AGENT_MONITOR_EVENT_URLS"],
+                         self.server.url)
+        self.assertEqual(values["ADB_AGENT_MONITOR_AGENT_IP"],
+                         "100.64.0.9")
+        # Other existing keys survive the merge, spaces included.
+        self.assertEqual(values["ADB_AGENT_MONITOR_AGENT_NAME"],
+                         "Your Agent")
+        self.assertEqual(values["ADB_AGENT_MONITOR_TIMEOUT"], "1")
+        with open(self.token_path) as f:
+            self.assertEqual(f.read().strip(), PAIRING_VALUE)
+        self.assertEqual(
+            stat.S_IMODE(os.stat(config).st_mode), 0o600)
+        self.assertEqual(
+            stat.S_IMODE(os.stat(self.token_path).st_mode), 0o600)
+        self.assertEqual(
+            stat.S_IMODE(os.stat(self.state).st_mode), 0o700)
+        self.assertEqual(send.check(), [])
+        # Verification was the authenticated block poll only: no
+        # presence/event was posted and the block was not lifted.
+        self.assertEqual([r[0] for r in self.server.requests],
+                         ["GET"])
+
+    def test_setup_rejects_weak_token_then_accepts_strong(self):
+        send = self.load_bare()
+        rc, printed = self.run_setup(
+            send, [], ["short", "a" * 64, PAIRING_VALUE],
+            event_urls=self.server.url, agent_ip="100.64.0.9",
+            assume_yes=True, test_connection=False)
+        self.assertEqual(rc, 0, printed)
+        self.assertIn("not an app-generated token", printed)
+        with open(self.token_path) as f:
+            self.assertEqual(f.read().strip(), PAIRING_VALUE)
+
+    def test_setup_abort_writes_nothing(self):
+        send = self.load_bare()
+        with self.assertRaises(send.MonitorError):
+            self.run_setup(
+                send, [self.server.url, "100.64.0.9", "n"],
+                [PAIRING_VALUE])
+        self.assertFalse(os.path.exists(
+            os.path.join(self.state, "config.env")))
+        with open(self.token_path) as f:
+            self.assertEqual(f.read().strip(), TOKEN)
+
+    def test_setup_token_never_from_argv(self):
+        send = self.load_bare()
+        with self.assertRaises(send.MonitorError):
+            send._parse_setup_args(["--token", PAIRING_VALUE])
+        with self.assertRaises(send.MonitorError):
+            send._parse_setup_args(
+                ["--token" + "=" + PAIRING_VALUE])
+        self.assertEqual(
+            send.main(["setup", "--token", PAIRING_VALUE]), 1)
+
+    def test_setup_invalid_flag_values_write_nothing(self):
+        send = self.load_bare()
+        with self.assertRaises(send.MonitorError):
+            self.run_setup(
+                send, [], [PAIRING_VALUE],
+                event_urls="http://192.168.1.5:5556/event",
+                agent_ip="100.64.0.9", assume_yes=True)
+        with self.assertRaises(send.MonitorError):
+            self.run_setup(
+                send, [], [PAIRING_VALUE],
+                event_urls=self.server.url, agent_ip="8.8.8.8",
+                assume_yes=True)
+        self.assertFalse(os.path.exists(
+            os.path.join(self.state, "config.env")))
+
+    def test_setup_unverified_is_reported_not_claimed(self):
+        # Server expects a different token: files are written, but
+        # setup must say "not verified" and return failure.
+        self.server.expected_token = PAIRING_VALUE[::-1]
+        send = self.load_bare()
+        rc, printed = self.run_setup(
+            send, [], [PAIRING_VALUE],
+            event_urls=self.server.url, agent_ip="100.64.0.9",
+            assume_yes=True)
+        self.assertEqual(rc, 1, printed)
+        self.assertIn("Not verified", printed)
+        self.assertNotIn(PAIRING_VALUE, printed)
+        self.assertTrue(os.path.exists(
+            os.path.join(self.state, "config.env")))
+
+    def test_setup_refuses_shared_custom_token_directory(self):
+        shared = os.path.join(self.td, "shared")
+        os.makedirs(shared)
+        os.chmod(shared, 0o755)
+        send = load_send({
+            "ADB_AGENT_MONITOR_HOME": self.state,
+            "ADB_AGENT_MONITOR_TOKEN_FILE":
+                os.path.join(shared, "token"),
+        })
+        with self.assertRaises(send.MonitorError):
+            self.run_setup(
+                send, [], [PAIRING_VALUE],
+                event_urls=self.server.url, agent_ip="100.64.0.9",
+                assume_yes=True, test_connection=False)
+        # The shared directory was not chmodded as a side effect.
+        self.assertEqual(
+            stat.S_IMODE(os.stat(shared).st_mode), 0o755)
+        self.assertFalse(os.path.exists(
+            os.path.join(shared, "token")))
+
+    def test_setup_keeps_existing_strong_token_on_blank(self):
+        with open(self.token_path, "w") as f:
+            f.write(PAIRING_VALUE + "\n")
+        os.chmod(self.token_path, 0o600)
+        config = os.path.join(self.state, "config.env")
+        with open(config, "w") as f:
+            f.write("ADB_AGENT_MONITOR_EVENT_URLS=%s\n"
+                    "ADB_AGENT_MONITOR_AGENT_IP=100.64.0.9\n"
+                    % self.server.url)
+        os.chmod(config, 0o600)
+        self.server.expected_token = PAIRING_VALUE
+        send = self.load_bare()
+        # Blank endpoint keeps the default; "-" clears the agent IP;
+        # blank secret keeps the configured token.
+        rc, printed = self.run_setup(
+            send, ["", "-", "y"], [""])
+        self.assertEqual(rc, 0, printed)
+        with open(self.token_path) as f:
+            self.assertEqual(f.read().strip(), PAIRING_VALUE)
+        values, _ = send.parse_config_text(
+            open(config).read())
+        self.assertNotIn("ADB_AGENT_MONITOR_AGENT_IP", values)
 
 
 class EndpointTests(ClientTestCase):

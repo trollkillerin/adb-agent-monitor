@@ -40,7 +40,14 @@ documented plainly.
   Presence is sent only while the stored ADB target verifies as state
   "device" (adb get-state/devices) and the block is not on. Store
   the token and the client configuration with mode 600, never commit them, and rotate the
-  token in Settings if it may have leaked.
+  token in Settings if it may have leaked. Assisted setup
+  (`client/send.py setup`) does not change this model: it reads the
+  app-generated token with hidden input (never argv, no QR code, no
+  short pairing code, no unauthenticated pairing endpoint),
+  validates the endpoint/agent IP with the runtime rules, writes
+  both files atomically mode 600, and verifies with an
+  authenticated GET /blocked that sends no presence and never
+  lifts the block.
 - Only commands routed through client/adb-agent-monitor.sh are recorded
   with output. Raw adb bypassing the wrapper is visible only as an
   adbd child process when root watching is on, and then only as the
@@ -59,9 +66,21 @@ documented plainly.
   snapshots, reading adb_keys for the forget-client chooser) runs
   through one persistent `su` session, serialized one command at a
   time, with an 8-second timeout and a 1,000,000-character output
-  cap per command; on timeout or overflow that `su` process is
-  forcibly destroyed, which is not a guaranteed kill of every
-  process it may have spawned. State-changing actions (socket
+  cap per command. Before the first command on a session the shell
+  reports its own self-reported PID ($$, banner lines discarded);
+  on timeout, overflow or interruption that PID is used to kill
+  the whole process tree still attached to the shell as root:
+  descendants are collected repeatedly and SIGSTOPped so they
+  cannot keep spawning, then SIGKILLed and verified gone
+  (zombies count as gone), each PID rechecked against its /proc
+  start time before signalling so a reused PID is never killed,
+  and the tree root must still have a shell comm or the kill
+  refuses. A process that already detached and reparented itself
+  away from the shell before the timeout cannot be attributed to
+  the command safely and may survive; if root was turned off
+  before the cleanup could start, no new su runs for it and the
+  fallback is `destroyForcibly()` on the direct `su` process
+  only. State-changing actions (socket
   destruction, adbd restart, stopping adbd child processes,
   adb_keys editing) each run instead as a separate one-shot
   `su -c` process outside the persistent session, with a 20-second
