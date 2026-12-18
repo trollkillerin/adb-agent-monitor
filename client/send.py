@@ -1474,6 +1474,8 @@ def _request(url, data=None, method=None, timeout=None, deadline=None,
                 global _TLS_CONTEXT
                 if _TLS_CONTEXT is None:
                     _TLS_CONTEXT = ssl.create_default_context()
+                    _TLS_CONTEXT.minimum_version = \
+                        ssl.TLSVersion.TLSv1_2
                 context = _TLS_CONTEXT
                 sock.settimeout(_deadline_remaining(end))
                 try:
