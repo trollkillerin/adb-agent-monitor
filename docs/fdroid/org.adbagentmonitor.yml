@@ -29,9 +29,10 @@ Builds:
     build:
       - bash -c 'export ANDROID_HOME="$PWD/build/android-sdk"; . tools/build-common.sh; build_unsigned_apk; cp build/aligned.apk build/output.apk'
     output: build/output.apk
-    allowedAPKSigningKeys: adda6acf92ecc083ac7f51b5c993c30864a6eeb00d7f8b31a39e9a32933f9a08
 
-AutoUpdateMode: Version v%v
+AllowedAPKSigningKeys: adda6acf92ecc083ac7f51b5c993c30864a6eeb00d7f8b31a39e9a32933f9a08
+
+AutoUpdateMode: Version
 UpdateCheckMode: Tags
 CurrentVersion: 1.0.4
 CurrentVersionCode: 104
