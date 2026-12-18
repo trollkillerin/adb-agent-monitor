@@ -1,0 +1,11 @@
+Built by AI. Audited in the open.
+
+Watch every ADB command your agent runs on your Android device, in real time, with its full output, and cut the connection the moment you decide to.
+
+ADB Agent Monitor is an advanced-user tool for people who let an AI agent, or any automation, drive their Android phone over ADB and refuse to take its word for what it did. The phone shows each command and its complete output as it happens, lists the other ADB clients connected to the device, and lets you disconnect the agent, stop the running command, or disconnect everyone and block reconnection until you explicitly allow it again.
+
+Receiving and displaying command events works without root. Listing other ADB clients, watching adbd child processes, forgetting ADB keys, stopping commands, and disconnecting sockets require root, enabled in the app and granted in your root manager.
+
+The agent side is a small Python client with no dependencies beyond the standard library. It needs a private network route to the phone, such as a VPN, and a pairing token you copy from the app. Optional agent identity, name, logo, and animations, is off by default and only accepted while you keep it enabled.
+
+Advanced users only. Use at your own risk. Review the source code before granting root to any app, including this one.

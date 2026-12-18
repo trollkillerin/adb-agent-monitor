@@ -116,6 +116,9 @@ SPDX_EXEMPT_NAMES = {"LICENSE"}
 # (REUSE LICENSES/ convention): it carries no project SPDX header,
 # and its exact bytes are pinned by hash in license_text_problems.
 SPDX_EXEMPT_PATHS = {"LICENSES/Apache-2.0.txt"}
+# Fastlane store metadata is published verbatim as the app listing;
+# an SPDX header would appear in the store text, so it is exempt.
+SPDX_EXEMPT_PREFIXES = ("fastlane/metadata/",)
 APACHE_LICENSE_PATH = "LICENSES/Apache-2.0.txt"
 APACHE_LICENSE_SHA256 = (
     "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30")
@@ -565,7 +568,8 @@ def scan_path(rel):
 def spdx_problems(rel, text):
     """Missing or wrong SPDX header on a current-tree text file."""
     name = Path(rel).name
-    if name in SPDX_EXEMPT_NAMES or rel in SPDX_EXEMPT_PATHS:
+    if name in SPDX_EXEMPT_NAMES or rel in SPDX_EXEMPT_PATHS or \
+            rel.startswith(SPDX_EXEMPT_PREFIXES):
         return []
     suffix = Path(rel).suffix.lower()
     if suffix not in SPDX_REQUIRED_SUFFIXES and \

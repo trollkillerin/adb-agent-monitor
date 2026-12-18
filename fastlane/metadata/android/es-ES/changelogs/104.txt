@@ -1,0 +1,1 @@
+Códigos de salida honestos para identity, nombre y logo opcionales en setup, tests adversariales del cliente, matriz de compatibilidad con evidencia en dispositivo y degradado oscuro corregido.

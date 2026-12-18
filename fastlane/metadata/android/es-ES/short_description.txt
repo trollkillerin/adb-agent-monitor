@@ -1,0 +1,1 @@
+Mira cada comando ADB de tu agente en vivo y córtalo cuando quieras

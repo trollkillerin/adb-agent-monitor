@@ -1,0 +1,1 @@
+Watch every ADB command your agent runs, live, and cut it off anytime

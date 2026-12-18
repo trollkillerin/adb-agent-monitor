@@ -1,0 +1,1 @@
+Honest identity exit codes, optional agent name and logo in setup, adversarial client tests, compatibility matrix with on-device evidence, and a fixed dark header gradient.
