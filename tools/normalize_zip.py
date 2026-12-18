@@ -14,8 +14,8 @@ that tag produce a different SHA-256. (SOURCE_DATE_EPOCH still stamps
 the SBOM via tools/generate_sbom.py; it must not reach APK
 timestamps.) Each entry keeps its original compression type, so
 stored (uncompressed) APK entries such as resources.arsc stay stored;
-zipalign runs afterwards in the build scripts and restores alignment
-padding.
+tools/align_apk.py runs afterwards in the build scripts and
+restores alignment padding.
 
 Usage:
     normalize_zip.py INPUT OUTPUT [--epoch SECONDS] [--add NAME=PATH ...]

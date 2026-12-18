@@ -210,7 +210,7 @@ def build_sbom(apk_name, apk_sha256, version, epoch, files=None,
         "Copyright Google LLC and the Android Open Source Project",
         "Organization: Google LLC",
         "https://developer.android.com/tools/releases/build-tools",
-        f"Build tool only (aapt2, d8, zipalign, apksigner), with "
+        f"Build tool only (aapt2, d8, apksigner), with "
         f"platform android-{PLATFORM_VERSION}. Not shipped inside "
         f"the APK.")
     ndk = _package(

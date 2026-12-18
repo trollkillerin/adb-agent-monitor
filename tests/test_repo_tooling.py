@@ -34,6 +34,7 @@ def load_module(name):
 check_repo = load_module("check_repo")
 check_strings = load_module("check_strings")
 normalize_zip = load_module("normalize_zip")
+align_apk = load_module("align_apk")
 validate_release_tag = load_module("validate_release_tag")
 release_notes = load_module("release_notes")
 generate_sbom = load_module("generate_sbom")
@@ -433,6 +434,55 @@ class NormalizeZipTest(unittest.TestCase):
             self.assertEqual(0o644, modes["a.txt"])
 
 
+class AlignApkTest(unittest.TestCase):
+    def make_apk(self, path):
+        with zipfile.ZipFile(path, "w") as archive:
+            info = zipfile.ZipInfo("classes.dex",
+                                   date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            archive.writestr(info, b"dex" * 100)
+            info = zipfile.ZipInfo("resources.arsc",
+                                   date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_STORED
+            archive.writestr(info, b"arsc" * 100)
+
+    def test_stored_entry_gets_apksigner_alignment_extra(self):
+        # apksigner rewrites zipalign's zero padding into its own
+        # 0xd935 alignment extra field when signing; writing that
+        # field up front keeps the unsigned APK byte-identical to
+        # the signed one apart from the signature, which F-Droid's
+        # reproducible-build check requires.
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "in.apk"
+            self.make_apk(source)
+            aligned = align_apk.align(source.read_bytes())
+            # Idempotent: aligning again changes nothing.
+            self.assertEqual(aligned, align_apk.align(aligned))
+            target = Path(tmp) / "out.apk"
+            target.write_bytes(aligned)
+            with zipfile.ZipFile(target) as archive:
+                self.assertEqual(b"arsc" * 100,
+                                 archive.read("resources.arsc"))
+                self.assertEqual(b"dex" * 100,
+                                 archive.read("classes.dex"))
+                info = archive.getinfo("resources.arsc")
+            # Local header: data starts 4-byte aligned and the
+            # extra field is the apksigner alignment field.
+            import struct
+            name_len, extra_len = struct.unpack_from(
+                "<HH", aligned, info.header_offset + 26)
+            extra = aligned[info.header_offset + 30 + name_len:
+                            info.header_offset + 30 + name_len
+                            + extra_len]
+            field_id, size, alignment = struct.unpack_from(
+                "<HHH", extra)
+            self.assertEqual(0xD935, field_id)
+            self.assertEqual(4, alignment)
+            self.assertEqual(extra_len, 4 + size)
+            data_start = info.header_offset + 30 + name_len + extra_len
+            self.assertEqual(0, data_start % 4)
+
+
 class ReleaseTagTest(unittest.TestCase):
     def manifest(self, tmp, version="1.2.3"):
         path = Path(tmp) / "AndroidManifest.xml"
@@ -719,11 +769,11 @@ class DocumentationTest(unittest.TestCase):
                   "adb-agent-monitor/releases/latest")
         self.assertGreaterEqual(readme.count(latest), 2)
         self.assertIn("docs/assets/badges/version.svg", readme)
-        self.assertIn("v1.0.4", read("docs/assets/badges/version.svg"))
-        self.assertIn("Latest release: v1.0.4", readme)
+        self.assertIn("v1.0.5", read("docs/assets/badges/version.svg"))
+        self.assertIn("Latest release: v1.0.5", readme)
         manifest = read("app/src/main/AndroidManifest.xml")
-        self.assertIn('android:versionCode="104"', manifest)
-        self.assertIn('android:versionName="1.0.4"', manifest)
+        self.assertIn('android:versionCode="105"', manifest)
+        self.assertIn('android:versionName="1.0.5"', manifest)
         base, _ = check_strings.load(
             ROOT / "app/src/main/res/values/strings.xml")
         problems = []
@@ -901,6 +951,7 @@ class DocumentationTest(unittest.TestCase):
     def test_changelog_unreleased_and_finalized_versions(self):
         changelog = read("CHANGELOG.md")
         self.assertIn("## Unreleased", changelog)
+        self.assertIn("## 1.0.5\n", changelog)
         self.assertIn("## 1.0.4\n", changelog)
         self.assertIn("## 1.0.3\n", changelog)
         self.assertIn("## 1.0.2\n", changelog)
@@ -908,9 +959,11 @@ class DocumentationTest(unittest.TestCase):
         self.assertIn("## 1.0.0\n", changelog)
         self.assertNotIn("(pending, not yet released)", changelog)
         # Newest finalized entry first, history never rewritten:
-        # 1.0.4, then 1.0.3, then 1.0.2, then 1.0.1, then the
-        # intact 1.0.0.
+        # 1.0.5, then 1.0.4, then 1.0.3, then 1.0.2, then 1.0.1,
+        # then the intact 1.0.0.
         self.assertLess(changelog.index("## Unreleased"),
+                        changelog.index("## 1.0.5"))
+        self.assertLess(changelog.index("## 1.0.5"),
                         changelog.index("## 1.0.4"))
         self.assertLess(changelog.index("## 1.0.4"),
                         changelog.index("## 1.0.3"))
@@ -920,12 +973,17 @@ class DocumentationTest(unittest.TestCase):
                         changelog.index("## 1.0.1"))
         self.assertLess(changelog.index("## 1.0.1"),
                         changelog.index("## 1.0.0"))
-        newest = changelog.split("## 1.0.4", 1)[1] \
-            .split("## 1.0.3", 1)[0]
-        self.assertIn("### Added", newest)
+        newest = changelog.split("## 1.0.5", 1)[1] \
+            .split("## 1.0.4", 1)[0]
         self.assertIn("### Fixed", newest)
-        self.assertIn("ignored_opt_out", newest)
-        self.assertIn("docs/COMPATIBILITY.md", newest)
+        self.assertIn("align_apk.py", newest)
+        self.assertIn("F-Droid", newest)
+        recent = changelog.split("## 1.0.4", 1)[1] \
+            .split("## 1.0.3", 1)[0]
+        self.assertIn("### Added", recent)
+        self.assertIn("### Fixed", recent)
+        self.assertIn("ignored_opt_out", recent)
+        self.assertIn("docs/COMPATIBILITY.md", recent)
         previous = changelog.split("## 1.0.3", 1)[1] \
             .split("## 1.0.2", 1)[0]
         self.assertIn("### Fixed", previous)

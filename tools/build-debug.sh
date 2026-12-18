@@ -2,8 +2,7 @@
 # SPDX-FileCopyrightText: 2026 trollkillerin
 # SPDX-License-Identifier: GPL-3.0-only
 # Build a DEBUG APK of ADB Agent Monitor without Gradle, using only the
-# Android SDK command-line tools: aapt2 + javac + d8 + zipalign +
-# apksigner. See tools/build-common.sh for the reproducibility measures.
+# Android SDK command-line tools: aapt2 + javac + d8 + apksigner. See tools/build-common.sh for the reproducibility measures.
 #
 # Requirements:
 #   ANDROID_HOME (or ANDROID_SDK_ROOT) pointing at an SDK with

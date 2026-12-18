@@ -24,7 +24,11 @@
 #     or annotation-processor output vary between machines.
 #   * tools/normalize_zip.py rewrites the resource zip and the APK
 #     with sorted entries, fixed timestamps, permissions, and
-#     compression before zipalign and signing.
+#     compression before alignment and signing. Stored entries
+#     are aligned by tools/align_apk.py with the same alignment
+#     extra field apksigner writes, so signing only appends the
+#     signature and the unsigned APK stays byte-identical to the
+#     signed one apart from it (F-Droid reproducible builds).
 #   * TZ=UTC and LC_ALL=C remove locale/timezone variation.
 # With the same pinned toolchain (platform 35, build-tools 35.0.0,
 # NDK 27.2.12479018, JDK 17, Python 3.12) and the same signing key,
@@ -76,7 +80,7 @@ build_unsigned_apk() {
   local javac="${JAVA_HOME:+$JAVA_HOME/bin/}javac"
   [ -n "${JAVA_HOME:-}" ] && export PATH="$JAVA_HOME/bin:$PATH"
   local tool
-  for tool in "$bt/aapt2" "$bt/d8" "$bt/zipalign" "$bt/apksigner"; do
+  for tool in "$bt/aapt2" "$bt/d8" "$bt/apksigner"; do
     [ -x "$tool" ] || { echo "Missing or not executable: $tool" >&2; return 1; }
   done
   [ -f "$jar" ] || { echo "Missing: $jar" >&2; return 1; }
@@ -182,7 +186,7 @@ build_unsigned_apk() {
     --add-exec lib/armeabi-v7a/libsockdestroy.so=build/native/armeabi-v7a/libsockdestroy.so \
     --add-exec lib/x86_64/libsockdestroy.so=build/native/x86_64/libsockdestroy.so \
     --add-exec lib/x86/libsockdestroy.so=build/native/x86/libsockdestroy.so
-  "$bt/zipalign" -f 4 build/with-dex.apk build/aligned.apk
+  python3 tools/align_apk.py build/with-dex.apk build/aligned.apk
 
   # Expose the tool paths to the signing step in the caller.
   APKSIGNER="$bt/apksigner"

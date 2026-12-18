@@ -11,6 +11,19 @@ Material Symbols "settings" gear under the Apache License 2.0
 
 ## Unreleased
 
+## 1.0.5
+
+### Fixed
+
+- The unsigned APK now carries the same alignment extra field
+  apksigner writes when signing (`tools/align_apk.py` replaces
+  the zipalign step), so the unsigned build is byte-identical
+  to the signed release apart from the signature itself. That
+  is what F-Droid's reproducible-build verification checks
+  before distributing the upstream-signed APK; with zipalign
+  padding it failed the digest comparison even though every
+  entry's contents matched. No app behavior changes.
+
 ## 1.0.4
 
 ### Added

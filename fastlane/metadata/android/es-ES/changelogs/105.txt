@@ -1,0 +1,1 @@
+Corrección de build reproducible para F-Droid: el APK sin firmar ahora coincide byte a byte con el firmado salvo la firma. Sin cambios de comportamiento.

@@ -1,0 +1,1 @@
+Reproducible-build fix for F-Droid: the unsigned APK now matches the signed release byte for byte apart from the signature. No app behavior changes.
