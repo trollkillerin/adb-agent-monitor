@@ -10,7 +10,9 @@ quarantine/TTL/truncation, symlink resolution, streaming/binary/
 Ctrl-C, argv/log forge resistance, flock/PID identity/blocked polling,
 and identity validation/backoff/marker invalidation.
 """
+import contextlib
 import fcntl
+import io
 import importlib.util
 import json
 import os
@@ -415,8 +417,16 @@ class SetupTests(ClientTestCase):
         answer_iter = iter(answers)
         secret_iter = iter(secrets)
         printed = []
+        # Answers beyond the list are blank: the optional identity
+        # prompts after verification are skipped unless a test
+        # supplies values for them.
+        def ask(prompt=""):
+            try:
+                return next(answer_iter)
+            except StopIteration:
+                return ""
         rc = send.setup(
-            input_fn=lambda prompt="": next(answer_iter),
+            input_fn=ask,
             password_fn=lambda prompt="": next(secret_iter),
             out_fn=printed.append, **kwargs)
         return rc, "\n".join(printed)
@@ -484,6 +494,73 @@ class SetupTests(ClientTestCase):
             os.path.join(self.state, "config.env")))
         with open(self.token_path) as f:
             self.assertEqual(f.read().strip(), TOKEN)
+
+    def test_setup_identity_optional_stored_not_sent(self):
+        logo = os.path.join(self.td, "logo.png")
+        with open(logo, "wb") as f:
+            f.write(png_bytes())
+        self.server.expected_token = PAIRING_VALUE
+        send = self.load_bare()
+        rc, printed = self.run_setup(
+            send, [self.server.url, "100.64.0.9", "y",
+                   "My Agent", logo],
+            [PAIRING_VALUE])
+        self.assertEqual(rc, 0, printed)
+        config = os.path.join(self.state, "config.env")
+        values, warnings = send.parse_config_text(open(config).read())
+        self.assertEqual(warnings, [])
+        self.assertEqual(values["ADB_AGENT_MONITOR_AGENT_NAME"],
+                         "My Agent")
+        self.assertEqual(values["ADB_AGENT_MONITOR_LOGO"], logo)
+        self.assertEqual(stat.S_IMODE(os.stat(config).st_mode), 0o600)
+        # Stored only: setup sent nothing but the /blocked check.
+        self.assertEqual([r[0] for r in self.server.requests],
+                         ["GET"])
+        self.assertEqual(self.server.events, [])
+
+    def test_setup_identity_skip_preserves_and_dash_clears(self):
+        config = os.path.join(self.state, "config.env")
+        with open(config, "w") as f:
+            f.write("ADB_AGENT_MONITOR_AGENT_NAME=Kept Agent\n"
+                    "ADB_AGENT_MONITOR_LOGO=/kept/logo.png\n")
+        os.chmod(config, 0o600)
+        self.server.expected_token = PAIRING_VALUE
+        send = self.load_bare()
+        # Blank name/logo answers keep the pending identity.
+        rc, printed = self.run_setup(
+            send, [self.server.url, "100.64.0.9", "y", "", ""],
+            [PAIRING_VALUE])
+        self.assertEqual(rc, 0, printed)
+        values, _ = send.parse_config_text(open(config).read())
+        self.assertEqual(values["ADB_AGENT_MONITOR_AGENT_NAME"],
+                         "Kept Agent")
+        self.assertEqual(values["ADB_AGENT_MONITOR_LOGO"],
+                         "/kept/logo.png")
+        # "-" clears both.
+        rc, printed = self.run_setup(
+            send, [self.server.url, "100.64.0.9", "y", "-", "-"],
+            [PAIRING_VALUE])
+        self.assertEqual(rc, 0, printed)
+        values, _ = send.parse_config_text(open(config).read())
+        self.assertNotIn("ADB_AGENT_MONITOR_AGENT_NAME", values)
+        self.assertNotIn("ADB_AGENT_MONITOR_LOGO", values)
+
+    def test_setup_identity_invalid_reprompts(self):
+        self.server.expected_token = PAIRING_VALUE
+        send = self.load_bare()
+        rc, printed = self.run_setup(
+            send, [self.server.url, "100.64.0.9", "y",
+                   "x" * 41, "Ok Name",
+                   "/nonexistent/logo.png", ""],
+            [PAIRING_VALUE])
+        self.assertEqual(rc, 0, printed)
+        self.assertIn("Invalid agent name", printed)
+        self.assertIn("Invalid logo", printed)
+        config = os.path.join(self.state, "config.env")
+        values, _ = send.parse_config_text(open(config).read())
+        self.assertEqual(values["ADB_AGENT_MONITOR_AGENT_NAME"],
+                         "Ok Name")
+        self.assertNotIn("ADB_AGENT_MONITOR_LOGO", values)
 
     def test_setup_token_never_from_argv(self):
         send = self.load_bare()
@@ -1275,6 +1352,63 @@ class IdentityTests(ClientTestCase):
 
 class Regression011Tests(ClientTestCase):
     """Client audit regressions."""
+
+    def run_identity_cli(self, send):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            rc = send.main(["identity", "--force"])
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_identity_exit_codes_honest(self):
+        send = self.load(ADB_AGENT_MONITOR_AGENT_NAME="Your Agent")
+        # accepted -> 0
+        self.server.identity_verdict = "accepted"
+        rc, out, err = self.run_identity_cli(send)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("accepted", out)
+        # ignored because the user has not opted in -> 2, never 0
+        self.server.identity_verdict = "ignored_opt_out"
+        rc, out, err = self.run_identity_cli(send)
+        self.assertEqual(rc, 2, out + err)
+        self.assertIn("ignored", err)
+        # rejected as invalid -> 1
+        self.server.identity_verdict = "rejected_invalid"
+        rc, out, err = self.run_identity_cli(send)
+        self.assertEqual(rc, 1, out + err)
+        # HTTP 200 with malformed JSON -> not confirmed, 1
+        self.server.event_reply = (200, b"not json at all")
+        rc, out, err = self.run_identity_cli(send)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("not confirmed", err)
+        # HTTP 200 with an unexpected identity verdict -> 1
+        self.server.event_reply = (200, json.dumps(
+            {"ok": True, "blocked": False, "identityReset": False,
+             "identity": "maybe", "status": "maybe"}).encode())
+        rc, out, err = self.run_identity_cli(send)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("not confirmed", err)
+        # Bare HTTP 200 without the explicit verdict -> 1
+        self.server.event_reply = (200, b"ok")
+        rc, out, err = self.run_identity_cli(send)
+        self.assertEqual(rc, 1, out + err)
+        self.server.event_reply = None
+
+    def test_identity_exit_code_timeout_and_disconnect(self):
+        send = self.load(ADB_AGENT_MONITOR_AGENT_NAME="Your Agent")
+        # Server slower than the 1 s test deadline -> 1.
+        self.server.event_delay = 2
+        rc, out, err = self.run_identity_cli(send)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("not confirmed", err)
+        self.server.event_delay = 0
+        # Nothing listening at the endpoint -> 1.
+        dead = self.load(
+            ADB_AGENT_MONITOR_AGENT_NAME="Your Agent",
+            ADB_AGENT_MONITOR_EVENT_URLS="http://127.0.0.1:1/event")
+        rc, out, err = self.run_identity_cli(dead)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("not confirmed", err)
 
     def test_identity_marker_survives_flush_not_quarantined(self):
         send = load_send(self.env(ADB_AGENT_MONITOR_AGENT_NAME="Agent"))

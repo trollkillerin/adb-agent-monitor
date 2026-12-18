@@ -146,6 +146,7 @@ jobs:
           python3 tools/check_strings.py
           python3 tests/test_identity_client.py
           python3 tests/test_client.py
+          python3 tests/test_adversarial.py
           python3 tests/test_repo_tooling.py
 
   build:

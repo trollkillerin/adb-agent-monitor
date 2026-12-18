@@ -7,7 +7,14 @@ Usage:
     send.py enqueue <event.json>   # queue an event, deliver in background
     send.py flush                  # retry the spool, ensure the daemon runs
     send.py daemon                 # internal: spool retry + presence loop
-    send.py identity [--force]     # send agent identity now
+    send.py identity [--force]     # send agent identity now; exit 0 only
+                                   # when the server confirms
+                                   # {"identity": "accepted"} (or it is
+                                   # already current / nothing to send),
+                                   # 2 when ignored because the user has
+                                   # not opted in, 1 when not confirmed
+                                   # (network/malformed/unexpected reply
+                                   # or rejected as invalid)
     send.py identity-reset         # forget the local identity marker
     send.py setup [--event-urls U] [--agent-ip IP] [--yes] [--no-test]
                                    # assisted secure configuration
@@ -80,7 +87,13 @@ atomically with mode 600 in a mode-700 directory, and then verifies
 the result with an authenticated GET /blocked -- which sends no
 presence and never lifts the reconnection block. There is no
 unauthenticated pairing endpoint: the token stays the random 256-bit
-value the app generated, copied by the user from Settings.
+value the app generated, copied by the user from Settings. After the
+authenticated verification succeeds, setup also offers optional agent
+identity (display name and logo path, both skippable with Enter, "-"
+clears a previously configured value); entered values are validated
+with the runtime rules and stored in config.env mode 600, but nothing
+is sent during setup -- identity is only ever sent later, and the app
+only accepts it while the user keeps the identity opt-in on.
 
 State, spool and dead-letter directories are mode 700; event, marker,
 lock, flag, config and token files are mode 600 (the client tightens
@@ -1528,6 +1541,10 @@ def _request(url, data=None, method=None, timeout=None, deadline=None,
             if status in (204, 304) or status == 101:
                 body = b""
             elif headers.get("transfer-encoding") is not None:
+                if len(headers.get_all("transfer-encoding")) > 1:
+                    raise InvalidResponseError(
+                        status, url, b"",
+                        "duplicate Transfer-Encoding")
                 if headers.get("content-length") is not None:
                     raise InvalidResponseError(
                         status, url, b"",
@@ -1544,11 +1561,11 @@ def _request(url, data=None, method=None, timeout=None, deadline=None,
                 except ValueError:
                     raise InvalidResponseError(
                         status, url, b"", "bad Content-Length")
-                if length < 0 or any(
-                        v.strip() != lengths[0].strip()
-                        for v in lengths):
+                if length < 0 or len(lengths) > 1:
+                    # Any duplicated Content-Length is ambiguous
+                    # framing, even when both values agree.
                     raise InvalidResponseError(
-                        status, url, b"", "conflicting Content-Length")
+                        status, url, b"", "duplicate Content-Length")
                 body = reader.read_exact(length)
             else:
                 body = reader.read_to_eof()
@@ -5041,6 +5058,75 @@ def _setup_existing_pairing():
     return value if valid_pairing_token(value) else ""
 
 
+def _setup_identity_prompts(ask, out, merged):
+    """Optional agent identity during setup, asked only after the
+    authenticated GET /blocked verification succeeded. Enter skips
+    (an existing configured value is preserved, never overwritten
+    with empty); "-" clears a previously configured value; anything
+    entered is validated with the runtime rules and stored in
+    config.env (mode 600). Nothing is sent here: identity is only
+    sent later by the daemon / `send.py identity`, and the app only
+    accepts it while the user keeps the identity opt-in on.
+    Returns True when merged changed."""
+    out("Optional agent identity: a display name and logo the app "
+        "shows for this agent, only if you enable 'Allow the agent "
+        "to set its name and logo' in the app. Press Enter to skip "
+        "(existing values are kept), or enter - to clear a "
+        "previously configured value. Nothing is sent now.")
+    changed = False
+    while True:
+        try:
+            answer = ask("Agent display name (optional, max 40 "
+                         "characters): ")
+        except (EOFError, KeyboardInterrupt):
+            raise MonitorError(
+                "setup aborted at identity prompt; the verified "
+                "configuration was already written")
+        answer = (answer or "").strip()
+        if not answer:
+            break
+        if answer == "-":
+            if merged.pop("ADB_AGENT_MONITOR_AGENT_NAME", None) \
+                    is not None:
+                changed = True
+            break
+        try:
+            name = validate_agent_name(answer)
+        except ValueError as e:
+            out("Invalid agent name: %s" % e)
+            continue
+        if not name:
+            out("Invalid agent name: empty after cleanup")
+            continue
+        merged["ADB_AGENT_MONITOR_AGENT_NAME"] = name
+        changed = True
+        break
+    while True:
+        try:
+            answer = ask("Agent logo path (optional PNG/JPEG/WebP, "
+                         "max 256 KiB): ")
+        except (EOFError, KeyboardInterrupt):
+            raise MonitorError(
+                "setup aborted at identity prompt; the verified "
+                "configuration was already written")
+        answer = (answer or "").strip()
+        if not answer:
+            break
+        if answer == "-":
+            if merged.pop("ADB_AGENT_MONITOR_LOGO", None) is not None:
+                changed = True
+            break
+        try:
+            _media(answer, 256 * 1024, "logo")
+        except (OSError, ValueError) as e:
+            out("Invalid logo: %s" % e)
+            continue
+        merged["ADB_AGENT_MONITOR_LOGO"] = answer
+        changed = True
+        break
+    return changed
+
+
 def setup(event_urls=None, agent_ip=None, assume_yes=False,
           test_connection=True, input_fn=None, password_fn=None,
           out_fn=None):
@@ -5209,20 +5295,23 @@ def setup(event_urls=None, agent_ip=None, assume_yes=False,
         merged["ADB_AGENT_MONITOR_AGENT_IP"] = chosen_ip
     else:
         merged.pop("ADB_AGENT_MONITOR_AGENT_IP", None)
-    lines = [
-        "# Written by send.py setup. The pairing token lives in its",
-        "# own mode-600 file, never here. Never commit this file:",
-        "# it contains your phone's addresses.",
-    ]
-    for key in CONFIG_KEYS:
-        if key in merged:
-            lines.append("%s=%s" % (key, _config_value_text(
-                merged[key])))
-    config_text = "\n".join(lines) + "\n"
+    def write_config():
+        lines = [
+            "# Written by send.py setup. The pairing token lives in its",
+            "# own mode-600 file, never here. Never commit this file:",
+            "# it contains your phone's addresses.",
+        ]
+        for key in CONFIG_KEYS:
+            if key in merged:
+                lines.append("%s=%s" % (key, _config_value_text(
+                    merged[key])))
+        atomic_write(CONFIG_PATH,
+                     ("\n".join(lines) + "\n").encode(), 0o600)
+
     if chosen_pairing != existing_pairing:
         atomic_write(TOKEN_FILE, (chosen_pairing + "\n").encode(), 0o600)
     try:
-        atomic_write(CONFIG_PATH, config_text.encode(), 0o600)
+        write_config()
     except OSError as e:
         raise MonitorError(
             "token file updated but writing %s failed: %s"
@@ -5251,6 +5340,19 @@ def setup(event_urls=None, agent_ip=None, assume_yes=False,
     else:
         out("Verified: the app answered the authenticated check "
             "and the reconnection block is off.")
+    # Identity is offered only after the token verified against the
+    # app; entered values are stored, never sent from setup.
+    if _setup_identity_prompts(ask, out, merged):
+        try:
+            write_config()
+        except OSError as e:
+            raise MonitorError(
+                "verified configuration written but storing identity "
+                "in %s failed: %s" % (CONFIG_PATH, e))
+        refresh_config(force=True)
+        out("Identity stored in config (mode 600). It is sent only "
+            "while the app identity opt-in is on; run "
+            "'send.py identity --force' to send it now.")
     return 1 if problems else 0
 
 
@@ -5376,12 +5478,44 @@ def main(argv=None):
             print("ok")
             return 0
         if command == "identity":
-            status = send_identity(force="--force" in rest)
+            # Honest exit codes: only an explicit server verdict of
+            # {"identity": "accepted"} (or already-current / nothing
+            # configured) is success. An identity the app ignored
+            # because the user has not opted in is exit 2, never 0;
+            # anything unconfirmed (network failure, malformed or
+            # unexpected reply, rejected as invalid) is exit 1.
+            try:
+                status = send_identity(force="--force" in rest)
+            except BlockedError:
+                raise
+            except (MonitorError, OSError, ValueError) as e:
+                print("adb-agent-monitor: identity not confirmed: "
+                      "%s" % e, file=sys.stderr)
+                return 1
+            if status == "accepted":
+                print("identity accepted by the app")
+                return 0
+            if status == "already_current":
+                print("identity already current (previously "
+                      "accepted, unchanged)")
+                return 0
+            if status == "empty":
+                print("no identity configured; nothing sent")
+                return 0
+            if status == "ignored_opt_out":
+                print("adb-agent-monitor: identity ignored: the "
+                      "user has not enabled 'Allow the agent to "
+                      "set its name and logo' in the app; nothing "
+                      "was stored", file=sys.stderr)
+                return 2
             if status == "rejected_invalid":
                 print("adb-agent-monitor: error: identity rejected "
                       "as invalid by the server", file=sys.stderr)
                 return 1
-            return 0
+            print("adb-agent-monitor: identity not confirmed: the "
+                  "app gave no explicit accepted verdict; it will "
+                  "be retried", file=sys.stderr)
+            return 1
         if command == "identity-reset":
             reset_identity_marker()
             return 0

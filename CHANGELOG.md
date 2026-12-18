@@ -11,12 +11,45 @@ Material Symbols "settings" gear under the Apache License 2.0
 
 ## Unreleased
 
+## 1.0.4
+
+### Added
+
+- `client/send.py setup` now offers optional agent identity
+  after the authenticated token verification succeeds: a display
+  name and a logo path, both skippable (Enter skips, `-` clears
+  a previously configured value). Entered values are validated
+  with the runtime rules and stored in `config.env` with mode
+  600, but nothing is sent during setup; identity is only ever
+  sent later, and the app only accepts it while the user keeps
+  the identity opt-in on.
+- Adversarial and fault-injection tests for the client, covering
+  hostile or malformed server replies and injected failures, so
+  the honest-reporting rules below are checked against replies
+  that try to look like success without being one.
+- Compatibility matrix template in `docs/COMPATIBILITY.md`, with
+  Tested / Not tested / Not compatible states for the native
+  socket-destroy helper under SELinux enforcing, the
+  `app_process` fallback, the root-permission probe, the Toybox
+  awk process-tree collection, the packaged ABIs, and identity
+  opt-in on and off. Every row starts as Not tested: a result
+  only counts as tested with verified on-device evidence, not
+  merely because the app compiled or installed.
+
 ### Fixed
 
 - Dark header gradient is now pure black with varying alpha
   instead of a translucent gray band, which showed as a strip
   of light pixels in the empty header area next to the agent
   bubble.
+- `client/send.py identity` now reports honest exit codes
+  instead of success whenever the request was sent: exit 0 only
+  when the app explicitly answers `accepted` (or the identity
+  is already current / none is configured), exit 2 when the app
+  answers `ignored_opt_out` because the user has not enabled
+  identity opt-in and nothing was stored, and exit 1 when the
+  result is not confirmed (network failure, malformed or
+  unexpected reply, or rejection as invalid).
 
 ## 1.0.3
 

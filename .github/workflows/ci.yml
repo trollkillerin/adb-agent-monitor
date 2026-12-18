@@ -80,6 +80,7 @@ jobs:
         run: |
           python3 tests/test_identity_client.py
           python3 tests/test_client.py
+          python3 tests/test_adversarial.py
 
       - name: Run tooling and workflow tests
         run: python3 tests/test_repo_tooling.py

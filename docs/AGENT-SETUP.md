@@ -30,8 +30,12 @@ How it works:
 - Events are authenticated with a random Bearer token that I will
   configure on your side (`~/.adb-agent-monitor/token`, mode 600),
   normally by running `python3 client/send.py setup` myself: it
-  reads the token with hidden input and verifies the configuration
-  with an authenticated `GET /blocked`. Never ask me to paste the
+  reads the token with hidden input, verifies the configuration
+  with an authenticated `GET /blocked`, and only then offers
+  optional agent identity (display name and logo path, both
+  skippable with Enter; `-` clears a previously configured value).
+  Entered identity values are validated and stored in `config.env`
+  (mode 600) but never sent during setup. Never ask me to paste the
   token into chat or a command line, and never print, log, commit
   or share it. There is no QR code or short pairing code.
 - While connected and not blocked, the sender posts an invisible
@@ -85,3 +89,10 @@ Your identity (name, logo, animations):
   send. If neither exists, the app shows a localized generic name —
   never a blank bubble. I can reset your sent identity to generic at
   any time, and if the permission is off your identity is ignored.
+- `send.py identity` exit codes are honest: `0` only when the app
+  explicitly confirms `{"identity": "accepted"}` (or the identity is
+  already current / nothing is configured), `2` when the app ignored
+  it because I have not opted in, and `1` when acceptance was not
+  confirmed (network failure, malformed or unexpected reply, or
+  rejected as invalid). An HTTP 200 alone is never success; never
+  claim your identity was accepted on a non-zero exit.
