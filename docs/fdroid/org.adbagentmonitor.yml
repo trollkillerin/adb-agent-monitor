@@ -15,19 +15,19 @@ AutoName: ADB Agent Monitor
 
 RepoType: git
 Repo: https://github.com/trollkillerin/adb-agent-monitor.git
-Binaries: https://github.com/trollkillerin/adb-agent-monitor/releases/download/v%v/adb-agent-monitor-release.apk
+Binaries:
+  https://github.com/trollkillerin/adb-agent-monitor/releases/download/v%v/adb-agent-monitor-release.apk
 
 Builds:
   - versionName: 1.0.4
     versionCode: 104
     commit: v1.0.4
-    sudo:
-      - apt-get update
-      - apt-get install -y openjdk-17-jdk-headless python3
-    prebuild:
-      - ANDROID_SDK_ROOT="$PWD/build/android-sdk" bash tools/setup-android-sdk.sh "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
-    build:
-      - bash -c 'export ANDROID_HOME="$PWD/build/android-sdk"; . tools/build-common.sh; build_unsigned_apk; cp build/aligned.apk build/output.apk'
+    prebuild: ANDROID_SDK_ROOT="$PWD/build/android-sdk" bash
+      tools/setup-android-sdk.sh "platforms;android-35"
+      "build-tools;35.0.0" "ndk;27.2.12479018"
+    build: bash -c 'export ANDROID_HOME="$PWD/build/android-sdk"; .
+      tools/build-common.sh; build_unsigned_apk; cp build/aligned.apk
+      build/output.apk'
     output: build/output.apk
 
 AllowedAPKSigningKeys: adda6acf92ecc083ac7f51b5c993c30864a6eeb00d7f8b31a39e9a32933f9a08
