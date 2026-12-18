@@ -325,7 +325,7 @@ public final class ThemeHelper {
     // transparent status bar.
     public static int headerTopColor(){ return dark?0xFF000000:0xFFCED3DA; }
     public static int[] headerGradient(){
-        return dark?new int[]{0x00000000,0x59222222,0x99000000,0xFF000000}
+        return dark?new int[]{0x00000000,0x59000000,0x99000000,0xFF000000}
                    :new int[]{0x00F2F2F7,0x59DEE2E8,0x99CED3DA,0xFFCED3DA};
     }
 }

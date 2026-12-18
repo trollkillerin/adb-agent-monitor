@@ -11,6 +11,13 @@ Material Symbols "settings" gear under the Apache License 2.0
 
 ## Unreleased
 
+### Fixed
+
+- Dark header gradient is now pure black with varying alpha
+  instead of a translucent gray band, which showed as a strip
+  of light pixels in the empty header area next to the agent
+  bubble.
+
 ## 1.0.3
 
 ### Fixed
