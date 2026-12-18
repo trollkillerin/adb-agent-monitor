@@ -86,6 +86,7 @@ events.jsonl
 *.wav
 *.ogg
 !docs/assets/**/*.png
+!fastlane/metadata/**/*.png
 !docs/assets/**/*.jpg
 !docs/assets/**/*.jpeg
 !docs/assets/**/*.gif

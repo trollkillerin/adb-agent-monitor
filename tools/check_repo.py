@@ -83,7 +83,8 @@ FORBIDDEN_NAME_PREFIXES = ("id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")
 # Binary files are rejected unless they are legitimate image assets in
 # the asset directories, with magic bytes matching their extension.
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico"}
-ALLOWED_BINARY_PREFIXES = ("docs/assets/", "app/src/main/res/")
+ALLOWED_BINARY_PREFIXES = ("docs/assets/", "app/src/main/res/",
+                           "fastlane/metadata/")
 IMAGE_MAGIC = {
     ".png": (b"\x89PNG\r\n\x1a\n",),
     ".jpg": (b"\xff\xd8\xff",),
